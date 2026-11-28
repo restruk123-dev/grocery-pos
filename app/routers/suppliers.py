@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import update as sa_update, func
 from sqlmodel import Session, select
 
-from ..database import get_session, sqlite_write_lock
+from ..database import get_session, sqlite_write_lock, sql_round
 from ..models import (
     Supplier, SupplierInvoice, SupplierInvoiceItem,
     Product, InvoiceStatus, User, UserRole,
@@ -262,7 +262,7 @@ def create_invoice(
                     sa_update(Product)
                     .where(Product.id == product.id)
                     .values(
-                        stock_quantity=func.round(Product.stock_quantity + item.quantity, 3),
+                        stock_quantity=sql_round(func.coalesce(Product.stock_quantity, 0.0) + item.quantity, 3),
                         purchase_price=item.purchase_price,
                         updated_at=now_utc,
                     )
@@ -323,7 +323,7 @@ def pay_invoice(
         session.exec(
             sa_update(SupplierInvoice)
             .where(SupplierInvoice.id == invoice_id)
-            .values(paid_amount=func.round(SupplierInvoice.paid_amount + data.amount, 2))
+            .values(paid_amount=sql_round(func.coalesce(SupplierInvoice.paid_amount, 0.0) + data.amount, 2))
         )
         session.flush()
         session.refresh(invoice)

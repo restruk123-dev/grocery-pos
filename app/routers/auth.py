@@ -83,9 +83,13 @@ def start_work_session(session: Session, user_id: int, source: str = "login") ->
 
 
 def touch_work_session(session: Session, user_id: int, source: str = "heartbeat") -> None:
-    """Update active work session timestamp without breaking continuous shifts."""
+    """Update active work session timestamp without breaking continuous shifts or outer transactions."""
     try:
-        start_work_session(session, user_id, source=source)
+        if session.in_transaction():
+            with session.begin_nested():
+                start_work_session(session, user_id, source=source)
+        else:
+            start_work_session(session, user_id, source=source)
     except Exception:
         pass
 

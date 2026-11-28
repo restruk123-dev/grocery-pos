@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import update as sa_update, func
 from sqlmodel import Session, select
 
-from ..database import get_session, sqlite_write_lock
+from ..database import get_session, sqlite_write_lock, sql_round
 from ..models import (
     Expense, ExpenseCategory, Product, User, UserRole,
     StockMovement, StockMovementType
@@ -100,7 +100,7 @@ def create_expense(
                     sa_update(Product)
                     .where(Product.id == data.product_id)
                     .values(
-                        stock_quantity=func.round(Product.stock_quantity - data.spoilage_quantity, 3),
+                        stock_quantity=sql_round(func.coalesce(Product.stock_quantity, 0.0) - data.spoilage_quantity, 3),
                         updated_at=now_utc,
                     )
                 )

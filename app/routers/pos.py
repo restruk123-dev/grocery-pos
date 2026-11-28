@@ -14,7 +14,7 @@ try:
 except ImportError:
     HAS_ZXING = False
 
-from ..database import get_session, sqlite_write_lock
+from ..database import get_session, sqlite_write_lock, sql_round, sql_clamp_min
 from ..models import (
     Product, Sale, SaleItem, Debtor, DebtTransaction,
     DebtTransactionType, PaymentMethod, User, UserRole, utc_now,
@@ -218,7 +218,7 @@ def checkout(
                     sa_update(Product)
                     .where(Product.id == product.id, Product.stock_quantity >= quantity)
                     .values(
-                        stock_quantity=func.round(Product.stock_quantity - quantity, 3),
+                        stock_quantity=sql_round(func.coalesce(Product.stock_quantity, 0.0) - quantity, 3),
                         updated_at=utc_now(),
                     )
                 )
@@ -301,7 +301,7 @@ def checkout(
                     raise HTTPException(status_code=404, detail="Debtor topilmadi")
                 debtor_name = debtor.full_name
                 debtor_vals = {
-                    "balance": func.round(func.coalesce(Debtor.balance, 0.0) + debt_amount, 2),
+                    "balance": sql_round(func.coalesce(Debtor.balance, 0.0) + debt_amount, 2),
                     "updated_at": utc_now(),
                 }
                 if due_date:
@@ -344,12 +344,12 @@ def checkout(
                     sa_update(CashShift)
                     .where(CashShift.id == active_shift.id)
                     .values(
-                        total_sales=func.round(CashShift.total_sales + total, 2),
-                        sales_count=CashShift.sales_count + 1,
-                        cash_sales=func.round(CashShift.cash_sales + cash_portion, 2),
-                        card_sales=func.round(CashShift.card_sales + card_amount, 2),
-                        debt_sales=func.round(CashShift.debt_sales + debt_amount, 2),
-                        expected_cash=func.round(CashShift.expected_cash + cash_portion, 2),
+                        total_sales=sql_round(func.coalesce(CashShift.total_sales, 0.0) + total, 2),
+                        sales_count=func.coalesce(CashShift.sales_count, 0) + 1,
+                        cash_sales=sql_round(func.coalesce(CashShift.cash_sales, 0.0) + cash_portion, 2),
+                        card_sales=sql_round(func.coalesce(CashShift.card_sales, 0.0) + card_amount, 2),
+                        debt_sales=sql_round(func.coalesce(CashShift.debt_sales, 0.0) + debt_amount, 2),
+                        expected_cash=sql_round(func.coalesce(CashShift.expected_cash, 0.0) + cash_portion, 2),
                     )
                 )
 
@@ -589,8 +589,8 @@ def shift_cash_action(
                 sa_update(CashShift)
                 .where(CashShift.id == shift.id, CashShift.status == ShiftStatus.OPEN)
                 .values(
-                    cash_in=func.round(CashShift.cash_in + amount, 2),
-                    expected_cash=func.round(CashShift.expected_cash + amount, 2),
+                    cash_in=sql_round(func.coalesce(CashShift.cash_in, 0.0) + amount, 2),
+                    expected_cash=sql_round(func.coalesce(CashShift.expected_cash, 0.0) + amount, 2),
                 )
             )
         else:
@@ -598,8 +598,8 @@ def shift_cash_action(
                 sa_update(CashShift)
                 .where(CashShift.id == shift.id, CashShift.status == ShiftStatus.OPEN, CashShift.expected_cash >= amount)
                 .values(
-                    cash_out=func.round(CashShift.cash_out + amount, 2),
-                    expected_cash=func.round(CashShift.expected_cash - amount, 2),
+                    cash_out=sql_round(func.coalesce(CashShift.cash_out, 0.0) + amount, 2),
+                    expected_cash=sql_round(func.coalesce(CashShift.expected_cash, 0.0) - amount, 2),
                 )
             )
             if upd.rowcount == 0:
@@ -991,7 +991,7 @@ def process_sale_refund(
                         sa_update(Product)
                         .where(Product.id == prod.id)
                         .values(
-                            stock_quantity=func.round(Product.stock_quantity + req_item.quantity, 3),
+                            stock_quantity=sql_round(func.coalesce(Product.stock_quantity, 0.0) + req_item.quantity, 3),
                             updated_at=now_utc,
                         )
                     )
@@ -1042,7 +1042,7 @@ def process_sale_refund(
                         sa_update(Debtor)
                         .where(Debtor.id == debtor.id)
                         .values(
-                            balance=func.max(0.0, func.round(func.coalesce(Debtor.balance, 0.0) - debt_reduced, 2)),
+                            balance=sql_clamp_min(sql_round(func.coalesce(Debtor.balance, 0.0) - debt_reduced, 2), 0.0),
                             updated_at=now_utc,
                         )
                     )
@@ -1090,11 +1090,11 @@ def process_sale_refund(
 
             if active_shift:
                 shift_vals = {
-                    "refunds_count": CashShift.refunds_count + 1,
-                    "refunds_amount": func.round(CashShift.refunds_amount + total_refund, 2),
+                    "refunds_count": func.coalesce(CashShift.refunds_count, 0) + 1,
+                    "refunds_amount": sql_round(func.coalesce(CashShift.refunds_amount, 0.0) + total_refund, 2),
                 }
                 if cash_refunded > 0:
-                    shift_vals["expected_cash"] = func.max(0.0, func.round(CashShift.expected_cash - cash_refunded, 2))
+                    shift_vals["expected_cash"] = sql_clamp_min(sql_round(func.coalesce(CashShift.expected_cash, 0.0) - cash_refunded, 2), 0.0)
                 session.exec(
                     sa_update(CashShift).where(CashShift.id == active_shift.id).values(**shift_vals)
                 )

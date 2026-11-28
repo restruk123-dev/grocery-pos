@@ -1049,7 +1049,7 @@ def test_full_e2e_store_workflow_0_to_100(session):
     assert client.get("/health").status_code == 200
     html_res = client.get("/")
     assert html_res.status_code == 200
-    assert "app.css?v=14" in html_res.text and "app.js?v=14" in html_res.text
+    assert "app.css?v=15" in html_res.text and "app.js?v=15" in html_res.text
 
     # 2. Multi-store & Tax Profile setup
     st_res = client.post("/api/v1/pos/stores", json={"name": "Markaziy Savdo", "store_type": "grocery"}, headers=headers)
@@ -1460,6 +1460,42 @@ def test_family_batch_upsert_work_hours_day_week_month_and_staff_report(session)
     assert d_by_user["eldor"]["worked_minutes"] == 210
     assert d_by_user["eldor"]["sales_count"] == 1
     assert d_by_user["eldor"]["card_total"] == 24000.0
+
+
+def test_postgresql_dialect_sql_compatibility():
+    """Ensure atomic SQL updates emit PostgreSQL-valid NUMERIC round casts & CASE clamps without 2-arg round/max."""
+    import glob
+    from sqlalchemy import update as sa_update, func
+    from sqlalchemy.dialects import postgresql
+    from app.database import sql_round, sql_clamp_min
+    from app.models import Debtor, CashShift
+
+    pg = postgresql.dialect()
+    stmt_stock = sa_update(Product).where(Product.id == 1).values(
+        stock_quantity=sql_round(func.coalesce(Product.stock_quantity, 0.0) - 1.5, 3)
+    )
+    sql_stock = str(stmt_stock.compile(dialect=pg))
+    assert "CAST(" in sql_stock and "AS NUMERIC)" in sql_stock
+
+    stmt_shift = sa_update(CashShift).where(CashShift.id == 1).values(
+        expected_cash=sql_clamp_min(sql_round(func.coalesce(CashShift.expected_cash, 0.0) - 5000.0, 2), 0.0)
+    )
+    sql_shift = str(stmt_shift.compile(dialect=pg))
+    assert "CASE WHEN" in sql_shift and "max(" not in sql_shift.lower()
+
+    stmt_debt = sa_update(Debtor).where(Debtor.id == 1).values(
+        balance=sql_clamp_min(sql_round(func.coalesce(Debtor.balance, 0.0) - 2500.0, 2), 0.0)
+    )
+    sql_debt = str(stmt_debt.compile(dialect=pg))
+    assert "CAST(" in sql_debt and "CASE WHEN" in sql_debt
+
+    router_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app", "routers")
+    for path in glob.glob(os.path.join(router_dir, "*.py")):
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        assert "func.round(" not in text, f"Unsafe func.round found in {path}"
+        assert "func.max(" not in text, f"Unsafe 2-arg func.max found in {path}"
+
 
 
 

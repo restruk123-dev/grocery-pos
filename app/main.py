@@ -106,6 +106,15 @@ async def add_security_headers(request: Request, call_next):
         response.headers["Cache-Control"] = "no-store"
     return response
 
+
+@app.exception_handler(Exception)
+async def api_unhandled_exception_handler(request: Request, exc: Exception):
+    print(f"Unhandled error on {request.url.path}: {type(exc).__name__}")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Внутренняя ошибка сервера / Serverda ichki xatolik"},
+    )
+
 # The POS is same-origin by default; do not expose credentialed API requests cross-site.
 
 # API Routers

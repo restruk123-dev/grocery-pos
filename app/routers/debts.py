@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import update as sa_update
 from sqlmodel import Session, select, func, or_
 
-from ..database import get_session, sqlite_write_lock
+from ..database import get_session, sqlite_write_lock, sql_round
 from ..models import Debtor, DebtTransaction, DebtTransactionType, User
 from ..auth import get_current_user
 from .auth import touch_work_session
@@ -209,7 +209,7 @@ def pay_debt(
             raise HTTPException(status_code=404, detail="Qarzdor topilmadi / Должник не найден")
 
         update_vals = {
-            "balance": func.round(func.coalesce(Debtor.balance, 0.0) - amount, 2),
+            "balance": sql_round(func.coalesce(Debtor.balance, 0.0) - amount, 2),
             "updated_at": now_utc,
         }
         if data.due_date:
@@ -273,7 +273,7 @@ def add_debt(
             raise HTTPException(status_code=404, detail="Qarzdor topilmadi / Должник не найден")
 
         update_vals = {
-            "balance": func.round(func.coalesce(Debtor.balance, 0.0) + amount, 2),
+            "balance": sql_round(func.coalesce(Debtor.balance, 0.0) + amount, 2),
             "updated_at": now_utc,
         }
         if data.due_date:
@@ -346,7 +346,7 @@ def import_debt_batch(
                         created_count += 1
 
                 update_vals = {
-                    "balance": func.round(func.coalesce(Debtor.balance, 0.0) + round(row.amount, 2), 2),
+                    "balance": sql_round(func.coalesce(Debtor.balance, 0.0) + round(row.amount, 2), 2),
                     "updated_at": now_utc,
                 }
                 if row.due_date:

@@ -10,6 +10,18 @@ if (typeof window !== 'undefined' && !window.__posFetchWrapped) {
     const res = await __origFetch(...args);
     try {
       const url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+      if (url.includes('/api/v1/') && res && typeof res.json === 'function') {
+        const __origText = res.text.bind(res);
+        res.json = async () => {
+          const raw = await __origText();
+          if (!raw) return {};
+          try {
+            return JSON.parse(raw);
+          } catch {
+            return { detail: `HTTP ${res.status}: ${raw.slice(0, 140).trim()}` };
+          }
+        };
+      }
       if (
         res && res.status === 401 &&
         url.includes('/api/v1/') &&

@@ -2,9 +2,20 @@ import os
 import threading
 from contextlib import contextmanager
 from typing import Generator, Optional
-from sqlalchemy import event
+from sqlalchemy import event, func, cast, Numeric, Float, case, literal
 from sqlmodel import SQLModel, create_engine, Session
 from .config import settings
+
+
+def sql_round(expr, digits: int = 2):
+    """Cross-dialect atomic SQL rounding compatible with both PostgreSQL and SQLite."""
+    return cast(func.round(cast(expr, Numeric), digits), Float)
+
+
+def sql_clamp_min(expr, minimum: float = 0.0):
+    """Cross-dialect scalar floor clamp (avoids SQLite-only 2-arg MAX)."""
+    min_lit = literal(float(minimum), Float)
+    return case((expr < min_lit, min_lit), else_=expr)
 
 # Ensure target database directory exists if file-based sqlite
 if settings.sqlite_file_path:
