@@ -23,6 +23,7 @@ from ..models import (
     SaleRefund, SaleRefundItem, StoreOutlet
 )
 from ..auth import get_current_user, require_role
+from .auth import touch_work_session
 from ..services.uz_tax import (
     parse_gs1_datamatrix, compute_line_vat, get_tax_profile,
     mask_marking_code, build_ofd_receipt_payload, send_receipt_to_ofd_gateway, generate_qr_svg
@@ -402,6 +403,9 @@ def checkout(
                     created_at=utc_now()
                 )
                 session.add(debt_tx)
+
+            if uid is not None:
+                touch_work_session(session, uid, source="sale")
 
             session.commit()
             session.refresh(sale)
@@ -1095,6 +1099,7 @@ def process_sale_refund(
                     sa_update(CashShift).where(CashShift.id == active_shift.id).values(**shift_vals)
                 )
 
+            touch_work_session(session, uid, source="refund")
             session.commit()
         except Exception:
             session.rollback()

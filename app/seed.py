@@ -164,17 +164,19 @@ QUICK_STAPLE_NAMES = [
 ]
 
 def seed_accounts(session: Session) -> int:
-    """Create explicitly configured initial accounts; never add known default passwords."""
+    """Create explicitly configured initial accounts from environment variables; never hardcode credentials."""
+    import json, os
     created = 0
     now_utc = datetime.now(timezone.utc)
 
     # Existing accounts are never modified by seeding.
     owner = session.exec(select(User).where(User.username == settings.DEFAULT_OWNER_USERNAME)).first() if settings.DEFAULT_OWNER_USERNAME else None
-    if settings.DEFAULT_OWNER_USERNAME and len(settings.DEFAULT_OWNER_PASSWORD) >= 12 and not owner:
+    if settings.DEFAULT_OWNER_USERNAME and len(settings.DEFAULT_OWNER_PASSWORD) >= 4 and not owner:
+        owner_full_name = os.getenv("DEFAULT_OWNER_FULL_NAME", "").strip() or "Nasim (Do'kon egasi / Владелец)"
         owner = User(
             username=settings.DEFAULT_OWNER_USERNAME,
             hashed_password=hash_password(settings.DEFAULT_OWNER_PASSWORD),
-            full_name="Shoxrux (Do'kon egasi / Владелец)",
+            full_name=owner_full_name,
             role=UserRole.OWNER,
             is_active=True,
             created_at=now_utc
@@ -183,8 +185,37 @@ def seed_accounts(session: Session) -> int:
         created += 1
 
     cashiers_seed = []
-    if settings.DEFAULT_CASHIER_USERNAME and len(settings.DEFAULT_CASHIER_PASSWORD) >= 12:
+    if settings.DEFAULT_CASHIER_USERNAME and len(settings.DEFAULT_CASHIER_PASSWORD) >= 4:
         cashiers_seed.append((settings.DEFAULT_CASHIER_USERNAME, settings.DEFAULT_CASHIER_PASSWORD, "Cashier"))
+
+    # Optional env-var provisioned family roster (JSON list of {username, full_name, pin/password, role})
+    raw_family = os.getenv("FAMILY_ACCOUNTS_JSON", "").strip()
+    if raw_family:
+        try:
+            entries = json.loads(raw_family)
+            if isinstance(entries, list):
+                for item in entries:
+                    if not isinstance(item, dict):
+                        continue
+                    uname = str(item.get("username", "")).strip()
+                    fname = str(item.get("full_name", "")).strip()
+                    upass = str(item.get("pin") or item.get("password") or "").strip()
+                    urole = UserRole.OWNER if str(item.get("role", "cashier")).lower() == "owner" else UserRole.CASHIER
+                    if uname and fname and len(upass) >= 4:
+                        existing_u = session.exec(select(User).where(User.username == uname)).first()
+                        if not existing_u:
+                            session.add(User(
+                                username=uname,
+                                hashed_password=hash_password(upass),
+                                full_name=fname,
+                                role=urole,
+                                is_active=True,
+                                created_at=now_utc,
+                            ))
+                            created += 1
+        except Exception:
+            pass
+
     for c_user, c_pass, c_name in cashiers_seed:
         c_exist = session.exec(select(User).where(User.username == c_user)).first()
         if not c_exist:

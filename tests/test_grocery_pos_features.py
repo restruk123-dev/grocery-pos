@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import SQLModel, Session, create_engine, select
@@ -9,7 +10,17 @@ os.environ["AUTO_SEED"] = "false"
 
 from app.main import app
 from app.database import get_session
-from app.models import User, UserRole, Product, Debtor, Expense, ExpenseCategory
+from app.models import (
+    User,
+    UserRole,
+    Product,
+    Debtor,
+    Expense,
+    ExpenseCategory,
+    StaffWorkSession,
+    Sale,
+    PaymentMethod,
+)
 from app.auth import hash_password, create_access_token
 
 client = TestClient(app)
@@ -106,13 +117,19 @@ def test_auth_and_cashier_switch(session):
 def test_owner_can_rotate_password(session):
     token = client.post("/api/v1/auth/token", json={"username": "owner", "password": "owner123"}).json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
+    for bad_pin in ("short", "123", "12345", "12ab"):
+        assert client.post("/api/v1/auth/change-password", json={
+            "current_password": "owner123",
+            "new_password": bad_pin
+        }, headers=headers).status_code == 422
+
     changed = client.post("/api/v1/auth/change-password", json={
         "current_password": "owner123",
-        "new_password": "NewStorePassword-2026!"
+        "new_password": "4829"
     }, headers=headers)
     assert changed.status_code == 204
     assert client.post("/api/v1/auth/token", json={"username": "owner", "password": "owner123"}).status_code == 401
-    assert client.post("/api/v1/auth/token", json={"username": "owner", "password": "NewStorePassword-2026!"}).status_code == 200
+    assert client.post("/api/v1/auth/token", json={"username": "owner", "password": "4829"}).status_code == 200
 
 
 def test_only_owner_can_create_cashiers(session):
@@ -120,7 +137,7 @@ def test_only_owner_can_create_cashiers(session):
         "username": "cashier_aziza", "password": "cashier123"
     }).json()["access_token"]
     cashier_headers = {"Authorization": f"Bearer {cashier_token}"}
-    payload = {"username": "new_cashier", "full_name": "New Cashier", "password": "A-Strong-Password-2026!"}
+    payload = {"username": "new_cashier", "full_name": "New Cashier", "password": "5931"}
     assert client.post("/api/v1/auth/cashiers", json=payload, headers=cashier_headers).status_code == 403
 
     owner_token = client.post("/api/v1/auth/token", json={
@@ -128,6 +145,7 @@ def test_only_owner_can_create_cashiers(session):
     }).json()["access_token"]
     owner_headers = {"Authorization": f"Bearer {owner_token}"}
     assert client.post("/api/v1/auth/cashiers", json={**payload, "password": "short"}, headers=owner_headers).status_code == 422
+    assert client.post("/api/v1/auth/cashiers", json={**payload, "password": "12ab"}, headers=owner_headers).status_code == 422
     created = client.post("/api/v1/auth/cashiers", json=payload, headers=owner_headers)
     assert created.status_code == 201
     assert created.json()["username"] == "new_cashier"
@@ -1031,7 +1049,7 @@ def test_full_e2e_store_workflow_0_to_100(session):
     assert client.get("/health").status_code == 200
     html_res = client.get("/")
     assert html_res.status_code == 200
-    assert "app.css?v=13" in html_res.text and "app.js?v=13" in html_res.text
+    assert "app.css?v=14" in html_res.text and "app.js?v=14" in html_res.text
 
     # 2. Multi-store & Tax Profile setup
     st_res = client.post("/api/v1/pos/stores", json={"name": "Markaziy Savdo", "store_type": "grocery"}, headers=headers)
@@ -1253,6 +1271,196 @@ def test_discounted_multi_datamatrix_refund_and_oversell_guard(session):
     assert det_after["is_fully_refunded"] is True
     prod_after = client.get("/api/v1/products/barcode/4606203088881", headers=headers).json()
     assert prod_after["stock_quantity"] == 2.0
+
+
+def test_first_run_bootstrap_owner_and_family_pins(session):
+    # Clear seeded fixture users to simulate fresh store DB
+    for u in session.exec(select(User)).all():
+        session.delete(u)
+    session.commit()
+
+    assert client.get("/api/v1/auth/setup-status").json()["needs_setup"] is True
+
+    # Invalid PIN formats rejected (must be exactly 4 digits)
+    assert client.post("/api/v1/auth/bootstrap-owner", json={
+        "username": "nasim", "full_name": "Nasim", "pin": "abcd", "members": []
+    }).status_code == 422
+
+    # First-run setup creates Owner Nasim + 4 family cashiers with 4-digit numeric PINs
+    boot = client.post("/api/v1/auth/bootstrap-owner", json={
+        "username": "nasim",
+        "full_name": "Nasim",
+        "pin": "1111",
+        "members": [
+            {"username": "akram", "full_name": "Akram", "pin": "2222"},
+            {"username": "umida", "full_name": "Umida", "pin": "3333"},
+            {"username": "madina", "full_name": "Madina", "pin": "4444"},
+            {"username": "eldor", "full_name": "Eldor", "pin": "5555"},
+        ],
+    })
+    assert boot.status_code == 201
+    boot_data = boot.json()
+    assert boot_data["username"] == "nasim"
+    assert boot_data["role"] == "owner"
+
+    assert client.get("/api/v1/auth/setup-status").json()["needs_setup"] is False
+    # Re-bootstrapping once users exist is forbidden
+    assert client.post("/api/v1/auth/bootstrap-owner", json={
+        "username": "hacker", "full_name": "Hacker", "pin": "9999", "members": []
+    }).status_code == 403
+
+    headers = {"Authorization": f"Bearer {boot_data['access_token']}"}
+    roster = client.get("/api/v1/auth/cashiers?include_owner=true", headers=headers).json()
+    by_user = {r["username"]: r for r in roster}
+    assert {"nasim", "akram", "umida", "madina", "eldor"}.issubset(by_user.keys())
+
+    # Switch Nasim -> Madina -> Nasim (Owner) via 4-digit PIN
+    sw_madina = client.post(
+        "/api/v1/auth/switch-member",
+        json={"cashier_id": by_user["madina"]["id"], "password": "4444"},
+        headers=headers,
+    )
+    assert sw_madina.status_code == 200
+    madina_tok = sw_madina.json()["access_token"]
+    assert sw_madina.json()["username"] == "madina"
+
+    sw_nasim = client.post(
+        "/api/v1/auth/switch-member",
+        json={"cashier_id": by_user["nasim"]["id"], "password": "1111"},
+        headers={"Authorization": f"Bearer {madina_tok}"},
+    )
+    assert sw_nasim.status_code == 200
+    assert sw_nasim.json()["role"] == "owner"
+
+
+def test_family_batch_upsert_work_hours_day_week_month_and_staff_report(session):
+    owner_login = client.post("/api/v1/auth/token", json={"username": "owner", "password": "owner123"})
+    assert owner_login.status_code == 200
+    headers = {"Authorization": f"Bearer {owner_login.json()['access_token']}"}
+
+    # Owner configures family accounts & rotates own username/PIN to 4 digits
+    upsert = client.post(
+        "/api/v1/auth/family/batch-upsert",
+        json={
+            "owner_username": "nasim",
+            "owner_full_name": "Nasim",
+            "owner_pin": "1590",
+            "members": [
+                {"username": "akram", "full_name": "Akram", "pin": "2040"},
+                {"username": "umida", "full_name": "Umida", "pin": "3050"},
+                {"username": "madina", "full_name": "Madina", "pin": "4060"},
+                {"username": "eldor", "full_name": "Eldor", "pin": "5070"},
+            ],
+        },
+        headers=headers,
+    )
+    assert upsert.status_code == 200
+    up_data = upsert.json()
+    assert up_data["created"] == 4
+    headers = {"Authorization": f"Bearer {up_data['access_token']}"}
+
+    # Verify family list & Cashier 403 isolation
+    fam_list = client.get("/api/v1/auth/family", headers=headers).json()
+    by_name = {u["username"]: u for u in fam_list}
+    assert {"nasim", "akram", "umida", "madina", "eldor"}.issubset(by_name.keys())
+
+    akram_tok = client.post("/api/v1/auth/token", json={"username": "akram", "password": "2040"}).json()["access_token"]
+    akram_h = {"Authorization": f"Bearer {akram_tok}"}
+    assert client.get("/api/v1/auth/family", headers=akram_h).status_code == 403
+    assert client.get("/api/v1/analytics/staff-report?period=today", headers=akram_h).status_code == 403
+
+    # Update Eldor PIN via PUT and verify
+    eldor_id = by_name["eldor"]["id"]
+    upd_eldor = client.put(f"/api/v1/auth/users/{eldor_id}", json={"new_pin": "7788"}, headers=headers)
+    assert upd_eldor.status_code == 200
+    assert client.post("/api/v1/auth/token", json={"username": "eldor", "password": "7788"}).status_code == 200
+
+    # Akram opens shift, conducts checkout, debtor creation (even with initial_debt > 0!), and logout
+    assert client.post("/api/v1/pos/shift/open", json={"initial_cash": 100000.0}, headers=akram_h).status_code == 200
+    prod = session.exec(select(Product).where(Product.barcode == "4780009999999")).first()
+    chk = client.post(
+        "/api/v1/pos/checkout",
+        json={"items": [{"product_id": prod.id, "quantity": 3}], "payment_method": "CARD"},
+        headers=akram_h,
+    )
+    assert chk.status_code == 200
+    d_create = client.post(
+        "/api/v1/debts/debtors",
+        json={"full_name": "Karim Aka", "phone": "+998901112233", "initial_debt": 5000.0},
+        headers=akram_h,
+    )
+    assert d_create.status_code == 200
+    debtor_id = d_create.json()["id"]
+    d_pay = client.post(
+        f"/api/v1/debts/debtors/{debtor_id}/pay",
+        json={"amount": 2000.0, "note": "Chast dolga"},
+        headers=akram_h,
+    )
+    assert d_pay.status_code == 200
+    assert client.post("/api/v1/auth/logout", headers=akram_h).status_code == 200
+
+    # Seed historical work sessions + sales to deterministically test Day / Week / Month / Custom hours
+    now_utc = datetime.now(timezone.utc)
+    akram_id = by_name["akram"]["id"]
+    umida_id = by_name["umida"]["id"]
+    madina_id = by_name["madina"]["id"]
+
+    # 3 days ago: Akram worked 4h 30m (16200s) -> visible in Week & Month
+    w_start = now_utc - timedelta(days=3, hours=5)
+    session.add(StaffWorkSession(
+        user_id=akram_id, started_at=w_start, last_active_at=w_start + timedelta(hours=4, minutes=30),
+        ended_at=w_start + timedelta(hours=4, minutes=30), is_active=False, source="test_week"
+    ))
+    # 15 days ago: Umida worked 8h 00m (28800s) -> visible in Month only (not Week)
+    m_start = now_utc - timedelta(days=15, hours=9)
+    session.add(StaffWorkSession(
+        user_id=umida_id, started_at=m_start, last_active_at=m_start + timedelta(hours=8),
+        ended_at=m_start + timedelta(hours=8), is_active=False, source="test_month"
+    ))
+    session.add(Sale(
+        receipt_number="HIST-UMIDA-1", total_amount=75000.0, payment_method=PaymentMethod.CASH,
+        cash_received=75000.0, cashier_id=umida_id, created_at=m_start + timedelta(hours=2)
+    ))
+    # Exact fixed day (2026-11-10 in Tashkent): Eldor worked 3h 30m (12600s)
+    d_start = datetime(2026, 11, 10, 4, 0, tzinfo=timezone.utc)  # 09:00 Tashkent
+    session.add(StaffWorkSession(
+        user_id=eldor_id, started_at=d_start, last_active_at=d_start + timedelta(hours=3, minutes=30),
+        ended_at=d_start + timedelta(hours=3, minutes=30), is_active=False, source="test_day"
+    ))
+    session.add(Sale(
+        receipt_number="HIST-ELDOR-1", total_amount=24000.0, payment_method=PaymentMethod.CARD,
+        card_amount=24000.0, cashier_id=eldor_id, created_at=d_start + timedelta(hours=1)
+    ))
+    # Madina currently online via heartbeat
+    madina_tok = client.post("/api/v1/auth/token", json={"username": "madina", "password": "4060"}).json()["access_token"]
+    assert client.post("/api/v1/auth/heartbeat", headers={"Authorization": f"Bearer {madina_tok}"}).status_code == 200
+    session.commit()
+
+    # Check Week report (Akram has >= 4.5h + today's checkout)
+    rep_week = client.get("/api/v1/analytics/staff-report?period=week", headers=headers).json()
+    w_by_user = {r["username"]: r for r in rep_week["staff"]}
+    assert w_by_user["akram"]["worked_hours"] >= 4.5
+    assert w_by_user["akram"]["sales_count"] == 1
+    assert w_by_user["akram"]["card_total"] == 12000.0
+    assert w_by_user["akram"]["debt_payments_collected"] == 2000.0
+    assert w_by_user["madina"]["is_online_now"] is True
+    assert w_by_user["umida"]["worked_hours"] == 0.0  # 15 days ago is outside 7-day week
+
+    # Check Month report (Umida 8.0h + 75 000 sales included)
+    rep_month = client.get("/api/v1/analytics/staff-report?period=month", headers=headers).json()
+    m_by_user = {r["username"]: r for r in rep_month["staff"]}
+    assert m_by_user["umida"]["worked_hours"] == 8.0
+    assert m_by_user["umida"]["sales_count"] == 1
+    assert m_by_user["umida"]["cash_total"] == 75000.0
+
+    # Check exact single day (custom selected_date=2026-11-10) -> Eldor 3.5h, 210 min
+    rep_day = client.get("/api/v1/analytics/staff-report?period=custom&selected_date=2026-11-10", headers=headers).json()
+    d_by_user = {r["username"]: r for r in rep_day["staff"]}
+    assert d_by_user["eldor"]["worked_hours"] == 3.5
+    assert d_by_user["eldor"]["worked_minutes"] == 210
+    assert d_by_user["eldor"]["sales_count"] == 1
+    assert d_by_user["eldor"]["card_total"] == 24000.0
+
 
 
 

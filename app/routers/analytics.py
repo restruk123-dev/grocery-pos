@@ -7,9 +7,11 @@ from sqlmodel import Session, select, func, or_
 from ..database import get_session
 from ..models import (
     Sale, SaleItem, Expense, Product, Debtor,
-    PaymentMethod, ExpenseCategory, User, UserRole
+    PaymentMethod, ExpenseCategory, User, UserRole,
+    StaffWorkSession, SaleRefund, DebtTransaction, DebtTransactionType, CashShift
 )
 from ..auth import require_role
+from .auth import SESSION_IDLE_TIMEOUT, _as_utc
 
 router = APIRouter(prefix="/analytics", tags=["Accounting & Analytics (Buxgalteriya)"])
 
@@ -376,4 +378,251 @@ def get_day_details(
         "total_expenses": total_expenses,
         "net_profit": net_profit,
         "sales": detailed_sales
+    }
+
+
+def _format_duration_display(total_seconds: int) -> dict:
+    total_mins = max(0, total_seconds // 60)
+    hours = total_mins // 60
+    mins = total_mins % 60
+    return {
+        "hours": hours,
+        "minutes": mins,
+        "total_minutes": total_mins,
+        "worked_hours": round(total_seconds / 3600.0, 2),
+        "display_ru": f"{hours} ч {mins:02d} мин" if hours > 0 else f"{mins} мин",
+        "display_uz": f"{hours} soat {mins:02d} daq" if hours > 0 else f"{mins} daq",
+    }
+
+
+@router.get("/staff-report", response_model=dict)
+def get_staff_work_and_sales_report(
+    period: str = Query("today", pattern="^(today|week|month|all|custom)$"),
+    date: Optional[str] = Query(None, description="Alias for selected_date"),
+    selected_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+    current_user: User = Depends(require_role([UserRole.OWNER])),
+    session: Session = Depends(get_session),
+):
+    """Owner report showing hours worked and full sales/refunds/collections breakdown per family member."""
+    target_date = selected_date or date
+    start_utc, end_utc = get_period_dates(period, target_date)
+    now_utc = datetime.now(timezone.utc)
+    if end_utc > now_utc:
+        eff_period_end = now_utc
+    else:
+        eff_period_end = end_utc
+
+    users = session.exec(select(User).order_by(User.role, User.id)).all()
+    work_sessions = session.exec(
+        select(StaffWorkSession).where(
+            StaffWorkSession.started_at <= end_utc,
+            or_(StaffWorkSession.ended_at == None, StaffWorkSession.ended_at >= start_utc),
+        ).order_by(StaffWorkSession.started_at.desc())
+    ).all()
+
+    cash_shifts = session.exec(
+        select(CashShift).where(
+            CashShift.opened_at <= end_utc,
+            or_(CashShift.closed_at == None, CashShift.closed_at >= start_utc),
+        )
+    ).all()
+
+    sales = session.exec(
+        select(Sale).where(Sale.created_at >= start_utc, Sale.created_at <= end_utc)
+    ).all()
+    refunds = session.exec(
+        select(SaleRefund).where(SaleRefund.created_at >= start_utc, SaleRefund.created_at <= end_utc)
+    ).all()
+    debt_payments = session.exec(
+        select(DebtTransaction).where(
+            DebtTransaction.transaction_type == DebtTransactionType.DEBT_PAYMENT,
+            DebtTransaction.created_at >= start_utc,
+            DebtTransaction.created_at <= end_utc,
+        )
+    ).all()
+
+    ws_by_user: Dict[int, List[StaffWorkSession]] = {}
+    for ws in work_sessions:
+        ws_by_user.setdefault(ws.user_id, []).append(ws)
+
+    shifts_by_user: Dict[int, List[CashShift]] = {}
+    for sh in cash_shifts:
+        shifts_by_user.setdefault(sh.user_id, []).append(sh)
+
+    sales_by_user: Dict[int, List[Sale]] = {}
+    for s in sales:
+        if s.cashier_id is not None:
+            sales_by_user.setdefault(s.cashier_id, []).append(s)
+
+    refunds_by_user: Dict[int, List[SaleRefund]] = {}
+    for r in refunds:
+        refunds_by_user.setdefault(r.processed_by_user_id, []).append(r)
+
+    debt_coll_by_user: Dict[int, float] = {}
+    for dtx in debt_payments:
+        if dtx.created_by_user_id is not None:
+            debt_coll_by_user[dtx.created_by_user_id] = round(
+                debt_coll_by_user.get(dtx.created_by_user_id, 0.0) + float(dtx.amount or 0.0),
+                2,
+            )
+
+    staff_rows = []
+    total_worked_seconds = 0
+    total_revenue = 0.0
+    total_sales_count = 0
+    active_now_count = 0
+
+    for u in users:
+        u_ws = ws_by_user.get(u.id, [])
+        worked_seconds = 0
+        is_online_now = False
+        first_in_utc: Optional[datetime] = None
+        last_seen_utc: Optional[datetime] = None
+        recent_sessions = []
+
+        for ws in u_ws:
+            ws_start = _as_utc(ws.started_at)
+            ws_last = _as_utc(ws.last_active_at)
+            if ws.ended_at is not None:
+                ws_end = _as_utc(ws.ended_at)
+                ws_online = False
+            elif (now_utc - ws_last) <= SESSION_IDLE_TIMEOUT:
+                ws_end = now_utc
+                ws_online = True
+                is_online_now = True
+            else:
+                ws_end = ws_last
+                ws_online = False
+
+            ov_start = max(ws_start, start_utc)
+            ov_end = min(ws_end, eff_period_end)
+            secs = max(0, int((ov_end - ov_start).total_seconds()))
+            if secs > 0 or ws_online:
+                worked_seconds += secs
+                if first_in_utc is None or ov_start < first_in_utc:
+                    first_in_utc = ov_start
+                if last_seen_utc is None or ov_end > last_seen_utc:
+                    last_seen_utc = ov_end
+                if len(recent_sessions) < 15:
+                    dur_info = _format_duration_display(secs)
+                    recent_sessions.append({
+                        "id": ws.id,
+                        "started_at": _to_tashkent(ov_start).strftime("%d.%m %H:%M"),
+                        "ended_at": "Сейчас / Hozir" if ws_online else _to_tashkent(ov_end).strftime("%d.%m %H:%M"),
+                        "duration_seconds": secs,
+                        "duration_minutes": dur_info["total_minutes"],
+                        "display_ru": dur_info["display_ru"],
+                        "display_uz": dur_info["display_uz"],
+                        "is_active": ws_online,
+                        "source": ws.source,
+                    })
+
+        # Fallback from CashShift history if user opened drawer before WorkSession tracking existed
+        if worked_seconds == 0 and u.id in shifts_by_user:
+            for sh in shifts_by_user[u.id]:
+                sh_start = _as_utc(sh.opened_at)
+                sh_end = _as_utc(sh.closed_at) if sh.closed_at else now_utc
+                ov_s = max(sh_start, start_utc)
+                ov_e = min(sh_end, eff_period_end)
+                secs = max(0, int((ov_e - ov_s).total_seconds()))
+                if secs > 0:
+                    worked_seconds += secs
+                    if first_in_utc is None or ov_s < first_in_utc:
+                        first_in_utc = ov_s
+                    if last_seen_utc is None or ov_e > last_seen_utc:
+                        last_seen_utc = ov_e
+                    dur_info = _format_duration_display(secs)
+                    recent_sessions.append({
+                        "id": f"sh-{sh.id}",
+                        "started_at": _to_tashkent(ov_s).strftime("%d.%m %H:%M"),
+                        "ended_at": "Сейчас / Hozir" if not sh.closed_at else _to_tashkent(ov_e).strftime("%d.%m %H:%M"),
+                        "duration_seconds": secs,
+                        "duration_minutes": dur_info["total_minutes"],
+                        "display_ru": dur_info["display_ru"],
+                        "display_uz": dur_info["display_uz"],
+                        "is_active": sh.closed_at is None,
+                        "source": "cash_shift",
+                    })
+
+        u_sales = sales_by_user.get(u.id, [])
+        u_rev = round(sum(float(s.total_amount or 0.0) for s in u_sales), 2)
+        u_cnt = len(u_sales)
+        u_avg = round(u_rev / u_cnt, 2) if u_cnt > 0 else 0.0
+        u_cash = 0.0
+        u_card = 0.0
+        u_debt = 0.0
+        u_disc = 0.0
+        for s in u_sales:
+            u_disc += float(getattr(s, "discount_amount", 0.0) or 0.0)
+            if s.payment_method == PaymentMethod.CASH:
+                u_cash += s.total_amount
+            elif s.payment_method == PaymentMethod.CARD:
+                u_card += s.total_amount
+            elif s.payment_method == PaymentMethod.DEBT:
+                u_debt += s.total_amount
+            elif s.payment_method == PaymentMethod.MIXED:
+                cash_p = max(0.0, s.cash_received - s.change_given)
+                u_cash += min(cash_p, s.total_amount)
+                u_card += s.card_amount
+                u_debt += s.debt_amount
+
+        u_refs = refunds_by_user.get(u.id, [])
+        u_ref_cnt = len(u_refs)
+        u_ref_amt = round(sum(float(r.total_refund_amount or 0.0) for r in u_refs), 2)
+        u_debt_coll = debt_coll_by_user.get(u.id, 0.0)
+
+        dur = _format_duration_display(worked_seconds)
+        total_worked_seconds += worked_seconds
+        total_revenue = round(total_revenue + u_rev, 2)
+        total_sales_count += u_cnt
+        if is_online_now:
+            active_now_count += 1
+
+        staff_rows.append({
+            "user_id": u.id,
+            "username": u.username,
+            "full_name": u.full_name,
+            "role": u.role.value,
+            "is_active": u.is_active,
+            "is_online_now": is_online_now,
+            "worked_seconds": worked_seconds,
+            "worked_hours": dur["worked_hours"],
+            "worked_minutes": dur["total_minutes"],
+            "worked_display_ru": dur["display_ru"],
+            "worked_display_uz": dur["display_uz"],
+            "sessions_count": len(recent_sessions),
+            "first_in_at": _to_tashkent(first_in_utc).strftime("%d.%m %H:%M") if first_in_utc else None,
+            "last_seen_at": _to_tashkent(last_seen_utc).strftime("%d.%m %H:%M") if last_seen_utc else None,
+            "sales_count": u_cnt,
+            "revenue": u_rev,
+            "average_receipt": u_avg,
+            "cash_total": round(u_cash, 2),
+            "card_total": round(u_card, 2),
+            "debt_total": round(u_debt, 2),
+            "discount_total": round(u_disc, 2),
+            "refunds_count": u_ref_cnt,
+            "refunds_amount": u_ref_amt,
+            "debt_payments_collected": u_debt_coll,
+            "recent_sessions": recent_sessions,
+        })
+
+    staff_rows.sort(key=lambda r: (0 if r["is_online_now"] else 1, -r["revenue"], -r["worked_seconds"], r["user_id"]))
+    tot_dur = _format_duration_display(total_worked_seconds)
+
+    return {
+        "period": period,
+        "selected_date": target_date,
+        "start_date": start_utc.isoformat(),
+        "end_date": end_utc.isoformat(),
+        "totals": {
+            "staff_count": len(staff_rows),
+            "active_now_count": active_now_count,
+            "total_worked_seconds": total_worked_seconds,
+            "total_worked_hours": tot_dur["worked_hours"],
+            "total_display_ru": tot_dur["display_ru"],
+            "total_display_uz": tot_dur["display_uz"],
+            "total_sales_count": total_sales_count,
+            "total_revenue": total_revenue,
+        },
+        "staff": staff_rows,
     }

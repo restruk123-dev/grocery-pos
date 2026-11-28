@@ -8,6 +8,7 @@ from sqlmodel import Session, select, func, or_
 from ..database import get_session, sqlite_write_lock
 from ..models import Debtor, DebtTransaction, DebtTransactionType, User
 from ..auth import get_current_user
+from .auth import touch_work_session
 from ..services.translit import get_search_variants
 
 router = APIRouter(prefix="/debts", tags=["Debts Notebook (Qarzlar daftari / Тетрадь долгов)"])
@@ -148,6 +149,7 @@ def create_debtor(
             created_at=now_utc
         )
         session.add(tx)
+        touch_work_session(session, current_user.id, source="debt_create")
         session.commit()
 
     return debtor
@@ -230,6 +232,7 @@ def pay_debt(
             created_at=now_utc
         )
         session.add(tx)
+        touch_work_session(session, uid, source="debt_pay")
         session.commit()
         session.refresh(tx)
 
@@ -291,6 +294,7 @@ def add_debt(
             created_at=now_utc
         )
         session.add(tx)
+        touch_work_session(session, uid, source="debt_pay")
         session.commit()
         session.refresh(tx)
 

@@ -15,6 +15,8 @@ if (typeof window !== 'undefined' && !window.__posFetchWrapped) {
         url.includes('/api/v1/') &&
         !url.includes('/auth/token') &&
         !url.includes('/auth/switch-cashier') &&
+        !url.includes('/auth/switch-member') &&
+        !url.includes('/auth/bootstrap-owner') &&
         !url.includes('/auth/change-password') &&
         !url.includes('/products/clear-catalog')
       ) {
@@ -734,6 +736,7 @@ function SettingsModal({
   soundEnabled,
   onToggleSound,
   onOpenPasswordModal,
+  onOpenFamilyModal,
   onOpenPhoneModal,
   onLogout,
   onClose,
@@ -1074,12 +1077,23 @@ function SettingsModal({
             </div>
           )}
 
-          {/* Account Security & QR Share */}
+          {/* Account Security, Family & QR Share */}
           <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2">
+            {user?.role === 'owner' && (
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
+                <div>
+                  <div className="font-bold text-slate-800 dark:text-slate-200">👨‍👩‍👧‍👦 {lang === "uz" ? "Oila va kassirlar (4 raqamli PIN)" : "Семья и кассиры (ПИН 4 цифры)"}</div>
+                  <div className="text-[11px] text-slate-400">{lang === "uz" ? "Nasim, Akram, Umida, Madina, Eldor" : "Насим, Акрам, Умида, Мадина, Элдор"}</div>
+                </div>
+                <button type="button" onClick={() => { onClose(); if (onOpenFamilyModal) onOpenFamilyModal(); }} className="px-3 py-1.5 atelier-btn-primary rounded-xl font-bold shrink-0">
+                  {lang === "uz" ? "Sozlash" : "Настроить"}
+                </button>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="font-bold text-slate-800 dark:text-slate-200">🔑 {lang === "uz" ? "Parolni almashtirish" : "Сменить пароль"}</div>
-                <div className="text-[11px] text-slate-400">{lang === "uz" ? "Kamida 12 belgili parol" : "Пароль от 12 символов"}</div>
+                <div className="font-bold text-slate-800 dark:text-slate-200">🔑 {lang === "uz" ? "PIN-kodni almashtirish" : "Сменить ПИН-код"}</div>
+                <div className="text-[11px] text-slate-400">{lang === "uz" ? "4 ta raqamli PIN-kod" : "4-значный цифровой ПИН"}</div>
               </div>
               <button type="button" onClick={() => { onClose(); onOpenPasswordModal(); }} className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 rounded-xl font-bold">
                 {lang === "uz" ? "O'zgartirish" : "Сменить"}
@@ -1729,6 +1743,7 @@ function App() {
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
   const [currentShift, setCurrentShift] = useState(null);
   const [cashierSwitchOpen, setCashierSwitchOpen] = useState(false);
+  const [familyModalOpen, setFamilyModalOpen] = useState(false);
   const [passwordChangeOpen, setPasswordChangeOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -1758,7 +1773,7 @@ function App() {
         lastVerifiedTokenRef.current = token;
         const me = await r.json();
         if (!cancelled && me?.username) {
-          const freshUser = { username: me.username, full_name: me.full_name, role: me.role };
+          const freshUser = { id: me.id, username: me.username, full_name: me.full_name, role: me.role };
           setUser(freshUser);
           localStorage.setItem('pos_user', JSON.stringify(freshUser));
         }
@@ -1779,6 +1794,27 @@ function App() {
       })
       .catch(() => {});
     return () => { cancelled = true; };
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) return;
+    const pingSession = () => {
+      if (document.visibilityState === 'hidden') return;
+      fetch(`${API_BASE}/auth/heartbeat`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      }).catch(() => {});
+    };
+    pingSession();
+    const intervalId = setInterval(pingSession, 90000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pingSession();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [token]);
 
   useEffect(() => {
@@ -1848,6 +1884,14 @@ function App() {
   };
 
   const handleLogout = () => {
+    const activeToken = token || localStorage.getItem('pos_token');
+    if (activeToken) {
+      fetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeToken}` },
+        keepalive: true
+      }).catch(() => {});
+    }
     lastVerifiedTokenRef.current = null;
     setToken(null);
     setUser(null);
@@ -1940,8 +1984,11 @@ function App() {
         <CashierSwitchModal
           token={token}
           currentUserId={user?.id || user?.username}
+          isOwner={isOwner}
+          onOpenFamilyModal={() => { setCashierSwitchOpen(false); setFamilyModalOpen(true); }}
           onClose={() => setCashierSwitchOpen(false)}
           onSwitch={(newToken, newUser) => {
+            lastVerifiedTokenRef.current = newToken;
             setToken(newToken);
             setUser(newUser);
             localStorage.setItem('pos_token', newToken);
@@ -1950,6 +1997,26 @@ function App() {
           notify={notify}
           t={t}
           lang={lang}
+        />
+      )}
+      {familyModalOpen && isOwner && (
+        <FamilyManagementModal
+          token={token}
+          currentUser={user}
+          lang={lang}
+          notify={notify}
+          onAuthUpdated={(newToken, updatedOwner) => {
+            if (newToken) {
+              lastVerifiedTokenRef.current = newToken;
+              setToken(newToken);
+              localStorage.setItem('pos_token', newToken);
+            }
+            if (updatedOwner) {
+              setUser(updatedOwner);
+              localStorage.setItem('pos_user', JSON.stringify(updatedOwner));
+            }
+          }}
+          onClose={() => setFamilyModalOpen(false)}
         />
       )}
       {passwordChangeOpen && (
@@ -1972,6 +2039,7 @@ function App() {
           soundEnabled={soundEnabled}
           onToggleSound={toggleSound}
           onOpenPasswordModal={() => setPasswordChangeOpen(true)}
+          onOpenFamilyModal={() => setFamilyModalOpen(true)}
           onOpenPhoneModal={() => setNetworkModalOpen(true)}
           onLogout={handleLogout}
           onClose={() => setSettingsModalOpen(false)}
@@ -2098,7 +2166,7 @@ function App() {
         {activeTab === 'catalog' && <CatalogScreen token={token} notify={notify} isOwner={isOwner} t={t} lang={lang} />}
         {activeTab === 'suppliers' && isOwner && <OperationsHubScreen token={token} notify={notify} t={t} lang={lang} />}
         {activeTab === 'expenses' && isOwner && <OperationsHubScreen token={token} notify={notify} t={t} lang={lang} initialSection="expenses" />}
-        {activeTab === 'analytics' && isOwner && <AnalyticsScreen token={token} notify={notify} t={t} lang={lang} />}
+        {activeTab === 'analytics' && isOwner && <AnalyticsScreen token={token} notify={notify} t={t} lang={lang} onOpenFamilyModal={() => setFamilyModalOpen(true)} />}
       </main>
 
       {/* Clean Minimalist Bottom Navigation Bar */}
@@ -2128,11 +2196,38 @@ function App() {
   );
 }
 
+// ------------------- FAMILY ACCOUNT DEFAULTS (ZERO HARDCODED PINS) -------------------
+const FAMILY_ROSTER_DEFAULTS = [
+  { key: 'owner', role: 'owner', username: 'nasim', fullName: 'Nasim', labelRu: 'Насим (Владелец)', labelUz: "Nasim (Do'kon egasi)" },
+  { key: 'akram', role: 'cashier', username: 'akram', fullName: 'Akram', labelRu: 'Дядя Акрам (Отец)', labelUz: 'Akram amaki (Otasi)' },
+  { key: 'umida', role: 'cashier', username: 'umida', fullName: 'Umida', labelRu: 'Тётя Умида (Мать)', labelUz: 'Umida xola (Onasi)' },
+  { key: 'madina', role: 'cashier', username: 'madina', fullName: 'Madina', labelRu: 'Мадина (Сестра)', labelUz: 'Madina (Singlisi)' },
+  { key: 'eldor', role: 'cashier', username: 'eldor', fullName: 'Eldor', labelRu: 'Элдор (Племянник)', labelUz: 'Eldor (Jiyani)' },
+];
+
+const sanitizePin = (val) => String(val || '').replace(/\D/g, '').slice(0, 4);
+
 // ------------------- LOGIN SCREEN -------------------
 function LoginScreen({ onLogin, notify, t, theme, toggleTheme, lang, toggleLang }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupRows, setSetupRows] = useState(() =>
+    FAMILY_ROSTER_DEFAULTS.map((r) => ({ ...r, pin: '' }))
+  );
+  const isUz = lang === 'uz';
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API_BASE}/auth/setup-status`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d && d.needs_setup === true) setNeedsSetup(true);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   const submit = async (u, p) => {
     setLoading(true);
@@ -2156,17 +2251,65 @@ function LoginScreen({ onLogin, notify, t, theme, toggleTheme, lang, toggleLang 
     }
   };
 
+  const submitBootstrap = async (e) => {
+    e.preventDefault();
+    const ownerRow = setupRows[0];
+    if (!/^\d{4}$/.test(ownerRow.pin)) {
+      notify(isUz ? "Nasim uchun 4 ta raqamli PIN kiriting" : "Введите 4 цифры ПИН-кода для Насима", 'error');
+      return;
+    }
+    const membersPayload = [];
+    for (const row of setupRows.slice(1)) {
+      if (row.pin && !/^\d{4}$/.test(row.pin)) {
+        notify(isUz ? `${row.fullName} uchun 4 ta raqamli PIN kiriting` : `ПИН-код для ${row.fullName} должен состоять из 4 цифр`, 'error');
+        return;
+      }
+      if (/^\d{4}$/.test(row.pin)) {
+        membersPayload.push({
+          username: row.username.trim().toLowerCase(),
+          full_name: row.fullName.trim(),
+          pin: row.pin,
+          role: 'cashier'
+        });
+      }
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/auth/bootstrap-owner`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: ownerRow.username.trim().toLowerCase(),
+          full_name: ownerRow.fullName.trim(),
+          pin: ownerRow.pin,
+          members: membersPayload
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Xatolik');
+      onLogin(data.access_token, {
+        username: data.username,
+        full_name: data.full_name,
+        role: data.role
+      });
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen atelier-app flex items-center justify-center p-4 transition-colors duration-200">
-      <div className="w-full max-w-md atelier-card rounded-[32px] p-6 sm:p-8 transition-colors duration-200">
+      <div className={`w-full ${needsSetup ? 'max-w-lg' : 'max-w-md'} atelier-card rounded-[32px] p-6 sm:p-8 transition-colors duration-200 max-h-[94dvh] overflow-y-auto`}>
         {/* Top Pill Controls */}
-        <div className="flex justify-between items-center mb-6">
+        <div className="flex justify-between items-center mb-5">
           <button
             type="button"
             onClick={toggleLang}
             className="px-3 py-1.5 rounded-full text-xs font-semibold atelier-btn-soft"
           >
-            {lang === 'uz' ? "O'zbekcha" : 'Русский'}
+            {isUz ? "O'zbekcha" : 'Русский'}
           </button>
           <button
             type="button"
@@ -2174,51 +2317,120 @@ function LoginScreen({ onLogin, notify, t, theme, toggleTheme, lang, toggleLang 
             className="px-3 py-1.5 rounded-full text-xs font-semibold atelier-btn-soft flex items-center gap-1.5"
           >
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />
-            <span>{theme === 'dark' ? (lang === 'uz' ? 'Kun' : 'День') : (lang === 'uz' ? 'Tun' : 'Ночь')}</span>
+            <span>{theme === 'dark' ? (isUz ? 'Kun' : 'День') : (isUz ? 'Tun' : 'Ночь')}</span>
           </button>
         </div>
 
-        <div className="text-center mb-7">
-          <div className="w-14 h-14 rounded-2xl atelier-btn-primary mx-auto mb-3.5 flex items-center justify-center shadow-sm">
+        <div className="text-center mb-6">
+          <div className="w-14 h-14 rounded-2xl atelier-btn-primary mx-auto mb-3 flex items-center justify-center shadow-sm">
             <Icon name="bag" size={26} />
           </div>
           <h1 className="text-2xl font-bold tracking-tight">{t.loginTitle}</h1>
-          <p className="text-xs sm:text-sm atelier-text-muted mt-1">{t.loginSubtitle}</p>
+          <p className="text-xs sm:text-sm atelier-text-muted mt-1">
+            {needsSetup
+              ? (isUz ? "Birinchi ishga tushirish: Nasim va oila uchun 4 raqamli PIN" : "Первый запуск: задайте 4-значные ПИНы для Насима и семьи")
+              : t.loginSubtitle}
+          </p>
         </div>
 
-        <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold atelier-text-muted mb-1.5">
-              {t.usernameLabel}
-            </label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className="w-full atelier-input rounded-2xl px-4 py-3 text-sm font-medium"
-              required
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold atelier-text-muted mb-1.5">
-              {t.passwordLabel}
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full atelier-input rounded-2xl px-4 py-3 text-sm font-medium"
-              required
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full atelier-btn-cta font-bold py-3.5 rounded-2xl shadow-sm touch-target text-sm mt-2"
-          >
-            {loading ? t.loggingIn : t.loginBtn}
-          </button>
-        </form>
+        {needsSetup ? (
+          <form onSubmit={submitBootstrap} className="space-y-2.5 text-xs">
+            {setupRows.map((row, idx) => (
+              <div key={row.key} className={`p-3 rounded-2xl border ${idx === 0 ? 'atelier-subtle border-indigo-400/50' : 'atelier-subtle atelier-border'} space-y-1.5`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold">{idx === 0 ? '👑 ' : '👤 '}{isUz ? row.labelUz : row.labelRu}</span>
+                  <span className="text-[10px] font-mono atelier-text-muted">@{row.username}</span>
+                </div>
+                <div className="grid grid-cols-12 gap-1.5">
+                  <input
+                    type="text"
+                    value={row.fullName}
+                    onChange={(e) => setSetupRows((prev) => prev.map((it, i) => i === idx ? { ...it, fullName: e.target.value } : it))}
+                    placeholder={isUz ? 'Ism' : 'Имя'}
+                    className="col-span-5 atelier-input rounded-xl px-2.5 py-2 text-xs font-medium"
+                    required={idx === 0}
+                  />
+                  <input
+                    type="text"
+                    value={row.username}
+                    onChange={(e) => setSetupRows((prev) => prev.map((it, i) => i === idx ? { ...it, username: e.target.value.replace(/[^a-zA-Z0-9_.-]/g, '') } : it))}
+                    placeholder="login"
+                    className="col-span-3 atelier-input rounded-xl px-2 py-2 text-xs font-mono"
+                    required={idx === 0}
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    pattern="\d{4}"
+                    value={row.pin}
+                    onChange={(e) => {
+                      const val = sanitizePin(e.target.value);
+                      setSetupRows((prev) => prev.map((it, i) => i === idx ? { ...it, pin: val } : it));
+                    }}
+                    placeholder={idx === 0 ? (isUz ? 'PIN *' : 'ПИН *') : (isUz ? '4 raqam' : '4 цифры')}
+                    className="col-span-4 atelier-input rounded-xl px-2.5 py-2 text-xs font-mono font-bold text-center tracking-widest"
+                    required={idx === 0}
+                  />
+                </div>
+              </div>
+            ))}
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full atelier-btn-cta font-bold py-3.5 rounded-2xl shadow-sm touch-target text-sm mt-2"
+            >
+              {loading ? t.loggingIn : (isUz ? "Saqlash va kassaga kirish" : "Создать семью и войти")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setNeedsSetup(false)}
+              className="w-full py-1.5 text-[11px] atelier-text-muted hover:underline"
+            >
+              {isUz ? "Menda akkaunt bor → Oddiy kirish" : "Уже есть аккаунт → Обычный вход"}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold atelier-text-muted mb-1.5">
+                {t.usernameLabel}
+              </label>
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="nasim / akram / umida / madina / eldor"
+                className="w-full atelier-input rounded-2xl px-4 py-3 text-sm font-medium"
+                required
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold atelier-text-muted">
+                  {isUz ? "PIN-kod (4 raqam) / Parol" : "ПИН-код (4 цифры) / Пароль"}
+                </label>
+              </div>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={isUz ? "•••• (4 ta raqam)" : "•••• (4 цифры)"}
+                className="w-full atelier-input rounded-2xl px-4 py-3 text-sm font-medium tracking-wider"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full atelier-btn-cta font-bold py-3.5 rounded-2xl shadow-sm touch-target text-sm mt-2"
+            >
+              {loading ? t.loggingIn : t.loginBtn}
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );
@@ -2323,12 +2535,12 @@ function PasswordChangeModal({ token, onClose, onChanged, notify, lang }) {
 
   const submit = async (event) => {
     event.preventDefault();
-    if (newPassword.length < 12) {
-      notify(isUz ? 'Yangi parol kamida 12 belgidan iborat bo‘lsin' : 'Новый пароль должен быть не короче 12 символов', 'error');
+    if (!/^\d{4}$/.test(newPassword)) {
+      notify(isUz ? 'Yangi PIN-kod aynan 4 ta raqamdan iborat bo‘lsin' : 'Новый ПИН-код должен состоять ровно из 4 цифр', 'error');
       return;
     }
     if (newPassword !== confirmPassword) {
-      notify(isUz ? 'Parollar mos kelmadi' : 'Пароли не совпадают', 'error');
+      notify(isUz ? 'PIN-kodlar mos kelmadi' : 'ПИН-коды не совпадают', 'error');
       return;
     }
     setLoading(true);
@@ -2340,9 +2552,9 @@ function PasswordChangeModal({ token, onClose, onChanged, notify, lang }) {
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body.detail || (isUz ? 'Parolni almashtirib bo‘lmadi' : 'Не удалось сменить пароль'));
+        throw new Error(body.detail || (isUz ? 'PIN-kodni almashtirib bo‘lmadi' : 'Не удалось сменить ПИН-код'));
       }
-      notify(isUz ? 'Parol yangilandi. Yangi parol bilan qayta kiring.' : 'Пароль изменён. Войдите с новым паролем.');
+      notify(isUz ? 'PIN-kod yangilandi. Yangi PIN bilan kiring.' : 'ПИН-код обновлён. Войдите с новым ПИНом.');
       onChanged();
       onClose();
     } catch (error) {
@@ -2353,27 +2565,30 @@ function PasswordChangeModal({ token, onClose, onChanged, notify, lang }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 backdrop-blur-sm">
-      <form onSubmit={submit} className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-bold">{isUz ? 'Parolni almashtirish' : 'Смена пароля'}</h2>
-          <button type="button" onClick={onClose} aria-label={isUz ? 'Yopish' : 'Закрыть'}>✕</button>
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 backdrop-blur-md">
+      <form onSubmit={submit} className="w-full max-w-md atelier-modal rounded-[28px] p-5 space-y-3">
+        <div className="flex items-center justify-between pb-2 border-b atelier-border">
+          <h2 className="font-bold text-base">🔑 {isUz ? 'PIN-kodni almashtirish (4 raqam)' : 'Смена ПИН-кода (4 цифры)'}</h2>
+          <button type="button" onClick={onClose} className="w-8 h-8 rounded-full atelier-btn-soft flex items-center justify-center" aria-label={isUz ? 'Yopish' : 'Закрыть'}><Icon name="close" size={15} /></button>
         </div>
-        <input autoComplete="current-password" type="password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder={isUz ? 'Joriy parol' : 'Текущий пароль'} className="w-full rounded-xl border bg-transparent p-3" />
-        <input autoComplete="new-password" type="password" minLength={12} required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder={isUz ? 'Yangi parol (kamida 12 belgi)' : 'Новый пароль (не менее 12 символов)'} className="w-full rounded-xl border bg-transparent p-3" />
-        <input autoComplete="new-password" type="password" minLength={12} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder={isUz ? 'Yangi parolni takrorlang' : 'Повторите новый пароль'} className="w-full rounded-xl border bg-transparent p-3" />
-        <button type="submit" disabled={loading} className="w-full rounded-xl bg-emerald-600 p-3 font-bold text-white disabled:opacity-50">{loading ? (isUz ? 'Saqlanmoqda…' : 'Сохранение…') : (isUz ? 'Saqlash' : 'Сохранить')}</button>
+        <input autoComplete="current-password" type="password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder={isUz ? 'Joriy PIN / parol' : 'Текущий ПИН / пароль'} className="w-full atelier-input rounded-2xl p-3 text-sm" />
+        <input autoComplete="new-password" type="password" inputMode="numeric" maxLength={4} pattern="\d{4}" required value={newPassword} onChange={(e) => setNewPassword(sanitizePin(e.target.value))} placeholder={isUz ? 'Yangi PIN (4 ta raqam)' : 'Новый ПИН (4 цифры)'} className="w-full atelier-input rounded-2xl p-3 text-center font-mono text-lg tracking-[0.4em]" />
+        <input autoComplete="new-password" type="password" inputMode="numeric" maxLength={4} pattern="\d{4}" required value={confirmPassword} onChange={(e) => setConfirmPassword(sanitizePin(e.target.value))} placeholder={isUz ? 'Yangi PINni takrorlang' : 'Повторите 4 цифры'} className="w-full atelier-input rounded-2xl p-3 text-center font-mono text-lg tracking-[0.4em]" />
+        <button type="submit" disabled={loading} className="w-full rounded-2xl atelier-btn-cta p-3 font-bold disabled:opacity-50">{loading ? (isUz ? 'Saqlanmoqda…' : 'Сохранение…') : (isUz ? 'Saqlash' : 'Сохранить ПИН')}</button>
       </form>
     </div>
   );
 }
 
-// ------------------- CASHIER SWITCH MODAL (3-4 CASHIERS) -------------------
-function CashierSwitchModal({ token, currentUserId, onClose, onSwitch, notify, t, lang }) {
+// ------------------- FAMILY / CASHIER SWITCH MODAL (4-DIGIT PIN PAD) -------------------
+function CashierSwitchModal({ token, currentUserId, isOwner, onOpenFamilyModal, onClose, onSwitch, notify, t, lang }) {
   const [cashiers, setCashiers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedCashier, setSelectedCashier] = useState(null);
-  const [password, setPassword] = useState('');
+  const [pin, setPin] = useState('');
+  const [legacyMode, setLegacyMode] = useState(false);
+  const submittingRef = useRef(false);
+  const isUz = lang === 'uz';
 
   useEffect(() => {
     fetchCashiers();
@@ -2381,7 +2596,7 @@ function CashierSwitchModal({ token, currentUserId, onClose, onSwitch, notify, t
 
   const fetchCashiers = async () => {
     try {
-      const res = await fetch(`${API_BASE}/auth/cashiers`, {
+      const res = await fetch(`${API_BASE}/auth/cashiers?include_owner=true`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       if (!res.ok) {
@@ -2389,92 +2604,548 @@ function CashierSwitchModal({ token, currentUserId, onClose, onSwitch, notify, t
         return;
       }
       const data = await res.json();
-      setCashiers(safeArray(data));
+      const list = safeArray(data);
+      setCashiers(list);
+      const other = list.find((c) => c.id !== currentUserId && c.username !== currentUserId);
+      if (other) setSelectedCashier(other);
+      else if (list.length > 0) setSelectedCashier(list[0]);
     } catch (e) {
       console.error(e);
       setCashiers([]);
     }
   };
 
-  const handleSelect = async (event) => {
-    event.preventDefault();
-    if (!selectedCashier || !password) return;
+  const performSwitch = async (member, secret) => {
+    if (!member || !secret || submittingRef.current) return;
+    submittingRef.current = true;
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/switch-cashier`, {
+      const res = await fetch(`${API_BASE}/auth/switch-member`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ cashier_id: selectedCashier.id, password })
+        body: JSON.stringify({ cashier_id: member.id, password: secret })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Kassirni almashtirishda xatolik');
+      if (!res.ok) throw new Error(data.detail || (isUz ? 'PIN-kod noto‘g‘ri' : 'Неверный ПИН-код'));
       onSwitch(data.access_token, {
+        id: member.id,
         username: data.username,
         full_name: data.full_name,
         role: data.role
       });
-      notify(lang === 'uz' ? `Kassir almashtirildi: ${data.full_name}` : `Смена переключена: ${data.full_name}`);
+      notify(isUz ? `Kassir o'zgartirildi: ${data.full_name}` : `Смена передана: ${data.full_name}`);
       onClose();
     } catch (err) {
       notify(err.message, 'error');
+      setPin('');
+    } finally {
+      setLoading(false);
+      submittingRef.current = false;
+    }
+  };
+
+  const tapDigit = (d) => {
+    if (!selectedCashier || loading) return;
+    setPin((prev) => {
+      if (prev.length >= 4) return prev;
+      const next = prev + d;
+      if (next.length === 4) {
+        setTimeout(() => performSwitch(selectedCashier, next), 60);
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (legacyMode || !selectedCashier) return;
+    const onKey = (e) => {
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        tapDigit(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setPin((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [legacyMode, selectedCashier, loading]);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-2.5 sm:p-4 backdrop-blur-md">
+      <div className="atelier-modal rounded-[28px] w-full max-w-md p-4 sm:p-5 modal-mobile-safe">
+        <div className="flex items-center justify-between pb-3 border-b atelier-border mb-3 shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="text-xl">👨‍👩‍👧‍👦</span>
+            <h3 className="font-bold text-base">
+              {isUz ? 'Kassir / Oila a’zosini tanlang' : 'Кто за кассой?'}
+            </h3>
+          </div>
+          <button type="button" onClick={onClose} className="w-8 h-8 rounded-full atelier-btn-soft flex items-center justify-center">
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5">
+          {/* Family / Staff horizontal or grid selector */}
+          <div className="grid grid-cols-2 gap-1.5">
+            {safeArray(cashiers).map((c) => {
+              const isCurrent = (c.id === currentUserId || c.username === currentUserId);
+              const isSelected = selectedCashier?.id === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => { setSelectedCashier(c); setPin(''); }}
+                  disabled={loading}
+                  className={`p-2.5 rounded-2xl flex items-center gap-2 border text-left transition ${
+                    isSelected
+                      ? 'atelier-pill-active shadow-sm'
+                      : 'atelier-subtle atelier-border hover:opacity-90'
+                  }`}
+                >
+                  <span className="text-lg shrink-0">{c.role === 'owner' ? '👑' : '👤'}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold truncate">{c.full_name}</div>
+                    <div className="text-[10px] opacity-80 truncate">
+                      {isCurrent ? (isUz ? 'Hozir kassada' : 'Сейчас в кассе') : `@${c.username}`}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedCashier && !legacyMode && (
+            <div className="atelier-subtle rounded-2xl p-3.5 space-y-3">
+              <div className="text-center">
+                <div className="text-xs font-semibold atelier-text-muted">
+                  {isUz ? `${selectedCashier.full_name} uchun 4 raqamli PIN:` : `Введите 4 цифры ПИНа (${selectedCashier.full_name}):`}
+                </div>
+                <div className="flex justify-center gap-3 mt-2.5">
+                  {[0, 1, 2, 3].map((dotIdx) => (
+                    <div
+                      key={dotIdx}
+                      className={`w-4 h-4 rounded-full transition-all border ${
+                        dotIdx < pin.length
+                          ? 'bg-indigo-500 border-indigo-400 scale-110 shadow-sm shadow-indigo-500/50'
+                          : 'border-slate-400/50 bg-transparent'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                  <button
+                    key={digit}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => tapDigit(digit)}
+                    className="py-3 rounded-2xl atelier-card text-lg font-bold font-mono hover:opacity-90 active:scale-95 transition"
+                  >
+                    {digit}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => setPin('')}
+                  className="py-3 rounded-2xl atelier-btn-soft text-xs font-bold active:scale-95 transition"
+                >
+                  C
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => tapDigit('0')}
+                  className="py-3 rounded-2xl atelier-card text-lg font-bold font-mono hover:opacity-90 active:scale-95 transition"
+                >
+                  0
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => setPin((prev) => prev.slice(0, -1))}
+                  className="py-3 rounded-2xl atelier-btn-soft text-base font-bold active:scale-95 transition"
+                >
+                  ⌫
+                </button>
+              </div>
+            </div>
+          )}
+
+          {selectedCashier && legacyMode && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                performSwitch(selectedCashier, pin);
+              }}
+              className="flex gap-2"
+            >
+              <input
+                autoFocus
+                type="password"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                placeholder={isUz ? `${selectedCashier.full_name} paroli` : `Пароль (${selectedCashier.full_name})`}
+                className="min-w-0 flex-1 atelier-input rounded-xl p-2.5 text-sm"
+                required
+              />
+              <button type="submit" disabled={loading} className="rounded-xl atelier-btn-cta px-4 text-xs font-bold">
+                {loading ? '…' : (isUz ? 'Kirish' : 'Войти')}
+              </button>
+            </form>
+          )}
+        </div>
+
+        <div className="pt-2.5 mt-2 border-t atelier-border flex items-center justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => { setLegacyMode(!legacyMode); setPin(''); }}
+            className="text-[11px] atelier-text-muted hover:underline"
+          >
+            {legacyMode ? (isUz ? '4 raqamli PIN klaviatura' : 'Цифровая панель (4 цифры)') : (isUz ? 'Eski parol kiritish' : 'Длинный пароль?')}
+          </button>
+          {isOwner && onOpenFamilyModal && (
+            <button
+              type="button"
+              onClick={onOpenFamilyModal}
+              className="px-3 py-1.5 rounded-xl atelier-btn-primary text-[11px] font-bold"
+            >
+              {isUz ? 'Oila / PIN sozlash' : 'Настроить семью'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------- FAMILY & PIN MANAGEMENT MODAL (OWNER ONLY) -------------------
+function FamilyManagementModal({ token, currentUser, lang, notify, onAuthUpdated, onClose }) {
+  const isUz = lang === 'uz';
+  const [family, setFamily] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [savingBatch, setSavingBatch] = useState(false);
+  const [rosterRows, setRosterRows] = useState(() =>
+    FAMILY_ROSTER_DEFAULTS.map((r) => ({ ...r, pin: '' }))
+  );
+  const [pinEdits, setPinEdits] = useState({});
+  const [nameEdits, setNameEdits] = useState({});
+  const [newCashier, setNewCashier] = useState({ username: '', full_name: '', pin: '' });
+
+  const loadFamily = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/auth/family`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) throw new Error('Error loading family');
+      const list = safeArray(await res.json());
+      setFamily(list);
+      setRosterRows((prev) =>
+        prev.map((row) => {
+          const match =
+            row.role === 'owner'
+              ? list.find((u) => u.role === 'owner')
+              : list.find((u) => u.username.toLowerCase() === row.username.toLowerCase());
+          if (!match) return { ...row, exists: false };
+          return {
+            ...row,
+            exists: true,
+            username: match.username,
+            fullName: match.full_name,
+            pin: ''
+          };
+        })
+      );
+      const nMap = {};
+      list.forEach((u) => { nMap[u.id] = u.full_name; });
+      setNameEdits(nMap);
+    } catch (e) {
+      notify(e.message, 'error');
     } finally {
       setLoading(false);
     }
   };
 
+  useEffect(() => { loadFamily(); }, []);
+
+  const saveFamilyBatch = async (e) => {
+    e.preventDefault();
+    const ownerRow = rosterRows[0];
+    if (ownerRow.pin && !/^\d{4}$/.test(ownerRow.pin)) {
+      notify(isUz ? 'Nasim PIN-kodi 4 ta raqam bo‘lishi kerak' : 'ПИН Насима должен состоять ровно из 4 цифр', 'error');
+      return;
+    }
+    const membersPayload = [];
+    for (const row of rosterRows.slice(1)) {
+      if (row.pin && !/^\d{4}$/.test(row.pin)) {
+        notify(isUz ? `${row.fullName} PIN-kodi 4 ta raqam bo‘lishi kerak` : `ПИН для ${row.fullName} должен состоять из 4 цифр`, 'error');
+        return;
+      }
+      if (/^\d{4}$/.test(row.pin)) {
+        membersPayload.push({
+          username: row.username.trim().toLowerCase(),
+          full_name: row.fullName.trim(),
+          pin: row.pin,
+          role: 'cashier'
+        });
+      }
+    }
+    setSavingBatch(true);
+    try {
+      const payload = {
+        owner_username: ownerRow.username.trim().toLowerCase(),
+        owner_full_name: ownerRow.fullName.trim(),
+        members: membersPayload
+      };
+      if (ownerRow.pin) payload.owner_pin = ownerRow.pin;
+      const res = await fetch(`${API_BASE}/auth/family/batch-upsert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Xatolik');
+      if (d.access_token && onAuthUpdated) {
+        onAuthUpdated(d.access_token, d.owner);
+      }
+      notify(
+        isUz
+          ? `Saqlandi: +${d.created} yangi, ${d.updated} yangilandi`
+          : `Сохранено: создано ${d.created}, обновлено ${d.updated}`
+      );
+      loadFamily();
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setSavingBatch(false);
+    }
+  };
+
+  const updateSingleMember = async (u, overrideActive) => {
+    const newPinVal = pinEdits[u.id] || '';
+    if (newPinVal && !/^\d{4}$/.test(newPinVal)) {
+      notify(isUz ? 'PIN aynan 4 raqam bo‘lsin' : 'ПИН должен быть 4 цифры', 'error');
+      return;
+    }
+    try {
+      const body = { full_name: (nameEdits[u.id] || u.full_name).trim() };
+      if (newPinVal) body.new_pin = newPinVal;
+      if (typeof overrideActive === 'boolean') body.is_active = overrideActive;
+      const res = await fetch(`${API_BASE}/auth/users/${u.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body)
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Xatolik');
+      setPinEdits((p) => ({ ...p, [u.id]: '' }));
+      notify(isUz ? `${d.full_name} saqlandi` : `${d.full_name} обновлён`);
+      loadFamily();
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const createExtraCashier = async (e) => {
+    e.preventDefault();
+    if (!/^\d{4}$/.test(newCashier.pin)) {
+      notify(isUz ? '4 raqamli PIN kiriting' : 'Введите 4 цифры ПИНа', 'error');
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/auth/cashiers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          username: newCashier.username.trim().toLowerCase(),
+          full_name: newCashier.full_name.trim(),
+          password: newCashier.pin
+        })
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Xatolik');
+      setNewCashier({ username: '', full_name: '', pin: '' });
+      notify(isUz ? `Qo‘shildi: ${d.full_name}` : `Добавлен: ${d.full_name}`);
+      loadFamily();
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 backdrop-blur-sm">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-md p-5 shadow-2xl text-slate-800 dark:text-slate-100">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 mb-4">
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">👥</span>
-            <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
-              {t.cashierSwitchTitle || 'Kassirni tanlang (1-bosish)'}
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-2.5 sm:p-4 backdrop-blur-md">
+      <div className="atelier-modal rounded-[28px] w-full max-w-2xl p-4 sm:p-5 modal-mobile-safe">
+        <div className="flex items-center justify-between pb-3 border-b atelier-border mb-3 shrink-0">
+          <div>
+            <h3 className="font-bold text-base">
+              👨‍👩‍👧‍👦 {isUz ? 'Oila akkauntlari va 4 raqamli PIN' : 'Аккаунты семьи и 4-значные ПИНы'}
             </h3>
+            <p className="text-[11px] atelier-text-muted">
+              {isUz ? 'Nasim, Akram, Umida, Madina, Eldor uchun 4 raqamli PIN belgilang' : 'Насим (владелец), Акрам, Умида, Мадина, Элдор — пароли из 4 цифр'}
+            </p>
           </div>
-          <button onClick={onClose} className="p-1 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-lg">✕</button>
+          <button type="button" onClick={onClose} className="w-8 h-8 rounded-full atelier-btn-soft flex items-center justify-center">
+            <Icon name="close" size={16} />
+          </button>
         </div>
 
-        <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-          {lang === 'uz' ? 'Kun davomida smenani almashtirish uchun kassir nomini bosing:' : 'Нажмите на имя кассира для мгновенного переключения смены:'}
-        </p>
-
-        <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-          {safeArray(cashiers).map((c) => {
-            const isCurrent = (c.id === currentUserId || c.username === currentUserId);
-            return (
-              <button
-                key={c.id}
-                onClick={() => { setSelectedCashier(c); setPassword(''); }}
-                disabled={loading}
-                className={`w-full p-3 rounded-2xl flex items-center justify-between transition border text-left touch-target ${
-                  isCurrent
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 text-emerald-900 dark:text-emerald-200 font-bold shadow-sm'
-                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-slate-800 dark:text-slate-200'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="text-xl">{c.role === 'owner' ? '👑' : '👩‍💼'}</span>
-                  <div>
-                    <div className="text-xs font-bold">{c.full_name}</div>
-                    <div className="text-[10px] text-slate-400 uppercase font-mono">{c.role} • @{c.username}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1 text-xs">
+          {/* Quick 5-member Family Batch Setup */}
+          <form onSubmit={saveFamilyBatch} className="atelier-card rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-bold">{isUz ? '⚡ Tezkor oila sozlash' : '⚡ Быстрая настройка семьи'}</div>
+              <span className="text-[10px] atelier-text-muted">
+                {isUz ? "Bo'sh qoldirsangiz eski PIN saqlanadi" : 'Оставьте ПИН пустым, чтобы не менять'}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {rosterRows.map((row, idx) => (
+                <div key={row.key} className="p-2.5 rounded-2xl atelier-subtle space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold">{row.role === 'owner' ? '👑 ' : '👤 '}{isUz ? row.labelUz : row.labelRu}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full atelier-card font-semibold">
+                      {row.exists ? (isUz ? '✅ Mavjud' : '✅ Создан') : (isUz ? '➕ Yangi' : '➕ Новый')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-12 gap-1.5">
+                    <input
+                      type="text"
+                      value={row.fullName}
+                      onChange={(e) => setRosterRows((prev) => prev.map((it, i) => i === idx ? { ...it, fullName: e.target.value } : it))}
+                      placeholder={isUz ? 'Ism' : 'Имя'}
+                      className="col-span-5 atelier-input rounded-xl px-2.5 py-1.5 text-xs font-medium"
+                      required
+                    />
+                    <input
+                      type="text"
+                      value={row.username}
+                      onChange={(e) => setRosterRows((prev) => prev.map((it, i) => i === idx ? { ...it, username: e.target.value.replace(/[^a-zA-Z0-9_.-]/g, '') } : it))}
+                      placeholder="login"
+                      disabled={row.exists && row.role !== 'owner'}
+                      className="col-span-3 atelier-input rounded-xl px-2 py-1.5 text-xs font-mono disabled:opacity-60"
+                      required
+                    />
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={row.pin}
+                      onChange={(e) => {
+                        const val = sanitizePin(e.target.value);
+                        setRosterRows((prev) => prev.map((it, i) => i === idx ? { ...it, pin: val } : it));
+                      }}
+                      placeholder={row.exists ? (isUz ? 'Yangi PIN' : 'Новый ПИН') : (isUz ? '4 raqam' : '4 цифры')}
+                      className="col-span-4 atelier-input rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-center tracking-widest"
+                    />
                   </div>
                 </div>
-                {selectedCashier?.id === c.id && (
-                  <span className="text-[10px] font-bold bg-emerald-600 text-white px-2 py-0.5 rounded-full">
-                    {lang === 'uz' ? 'Tanlandi' : 'Выбран'}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        {selectedCashier && (
-          <form onSubmit={handleSelect} className="mt-3 flex gap-2">
-            <input autoFocus type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder={lang === 'uz' ? 'Kassir paroli' : 'Пароль кассира'} className="min-w-0 flex-1 rounded-xl border bg-transparent p-3 text-sm" required />
-            <button type="submit" disabled={loading} className="rounded-xl bg-emerald-600 px-4 font-bold text-white disabled:opacity-50">{loading ? '…' : (lang === 'uz' ? 'Kirish' : 'Войти')}</button>
+              ))}
+            </div>
+            <button type="submit" disabled={savingBatch} className="w-full py-2.5 rounded-2xl atelier-btn-cta font-bold">
+              {savingBatch ? '...' : (isUz ? 'Oila akkauntlari va PINlarni saqlash' : 'Сохранить семью и ПИН-коды')}
+            </button>
           </form>
-        )}
+
+          {/* Existing Users Quick Edit */}
+          <div className="atelier-card rounded-2xl p-3.5 space-y-2">
+            <div className="font-bold">{isUz ? '👥 Tizimdagi barcha akkauntlar' : '👥 Все сотрудники'}</div>
+            {loading ? (
+              <div className="py-4 text-center atelier-text-muted">...</div>
+            ) : (
+              <div className="space-y-1.5">
+                {safeArray(family).map((u) => (
+                  <div key={u.id} className="p-2.5 rounded-2xl atelier-subtle flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`w-2 h-2 rounded-full ${u.is_online_now ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400/50'}`} />
+                        <span className="font-bold truncate">{u.full_name}</span>
+                        <span className="text-[10px] font-mono atelier-text-muted">@{u.username}</span>
+                        {u.role === 'owner' && <span className="text-[10px] px-1.5 py-0.5 rounded-full atelier-pill-active">Owner</span>}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={pinEdits[u.id] || ''}
+                        onChange={(e) => setPinEdits((p) => ({ ...p, [u.id]: sanitizePin(e.target.value) }))}
+                        placeholder="PIN 4"
+                        className="w-20 atelier-input rounded-xl px-2 py-1.5 text-xs font-mono text-center"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => updateSingleMember(u)}
+                        className="px-2.5 py-1.5 rounded-xl atelier-btn-primary font-bold"
+                      >
+                        {isUz ? 'Saqlash' : 'ПИН'}
+                      </button>
+                      {u.role !== 'owner' && (
+                        <button
+                          type="button"
+                          onClick={() => updateSingleMember(u, !u.is_active)}
+                          className={`px-2.5 py-1.5 rounded-xl font-bold ${u.is_active ? 'atelier-btn-soft' : 'bg-rose-500/20 text-rose-400'}`}
+                        >
+                          {u.is_active ? (isUz ? 'Faol' : 'Актив') : (isUz ? "O'chiq" : 'Откл')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Add Extra Cashier */}
+          <form onSubmit={createExtraCashier} className="atelier-card rounded-2xl p-3.5 space-y-2">
+            <div className="font-bold">{isUz ? '+ Boshqa kassir qo‘shish' : '+ Добавить ещё сотрудника'}</div>
+            <div className="grid grid-cols-12 gap-1.5">
+              <input
+                type="text"
+                placeholder={isUz ? 'Ism *' : 'Имя *'}
+                value={newCashier.full_name}
+                onChange={(e) => setNewCashier((p) => ({ ...p, full_name: e.target.value }))}
+                className="col-span-5 atelier-input rounded-xl px-2.5 py-1.5 text-xs"
+                required
+              />
+              <input
+                type="text"
+                placeholder="login *"
+                value={newCashier.username}
+                onChange={(e) => setNewCashier((p) => ({ ...p, username: e.target.value.replace(/[^a-zA-Z0-9_.-]/g, '') }))}
+                className="col-span-4 atelier-input rounded-xl px-2.5 py-1.5 text-xs font-mono"
+                required
+              />
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                pattern="\d{4}"
+                placeholder="PIN *"
+                value={newCashier.pin}
+                onChange={(e) => setNewCashier((p) => ({ ...p, pin: sanitizePin(e.target.value) }))}
+                className="col-span-3 atelier-input rounded-xl px-2 py-1.5 text-xs font-mono text-center"
+                required
+              />
+            </div>
+            <button type="submit" className="w-full py-2 rounded-xl atelier-btn-soft font-bold">
+              {isUz ? "+ Qo'shish" : '+ Добавить кассира'}
+            </button>
+          </form>
+        </div>
+
+        <div className="pt-3 mt-2 border-t atelier-border flex justify-end shrink-0">
+          <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl atelier-btn-soft text-xs font-bold">
+            {isUz ? 'Yopish' : 'Закрыть'}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -8454,12 +9125,14 @@ function CreateExpenseModal({ token, catalogSample, isSpoilage, onClose, onSucce
 }
 
 // ------------------- ACCOUNTING & ANALYTICS DASHBOARD -------------------
-function AnalyticsScreen({ token, notify, t }) {
+function AnalyticsScreen({ token, notify, t, onOpenFamilyModal }) {
   const lang = (typeof window !== 'undefined' && window.pos_lang) || (typeof localStorage !== 'undefined' && localStorage.getItem('pos_lang')) || 'uz';
-  const [subView, setSubView] = useState('finance'); // 'finance' | 'insights' | 'tax' | 'telegram'
+  const [subView, setSubView] = useState('finance'); // 'finance' | 'staff' | 'insights' | 'tax' | 'telegram'
   const [period, setPeriod] = useState('today');
   const [selectedDate, setSelectedDate] = useState('');
   const [data, setData] = useState(null);
+  const [staffReport, setStaffReport] = useState(null);
+  const [expandedStaffId, setExpandedStaffId] = useState(null);
   const [insights, setInsights] = useState(null);
   const [taxReport, setTaxReport] = useState(null);
   const [tgStatus, setTgStatus] = useState(null);
@@ -8471,10 +9144,26 @@ function AnalyticsScreen({ token, notify, t }) {
 
   useEffect(() => {
     if (subView === 'finance') fetchDashboard();
+    else if (subView === 'staff') fetchStaffReport();
     else if (subView === 'insights') fetchInsights();
     else if (subView === 'tax') fetchTaxReport();
     else if (subView === 'telegram') fetchTgStatus();
   }, [subView, period, selectedDate]);
+
+  const fetchStaffReport = async () => {
+    setLoading(true);
+    try {
+      const url = selectedDate
+        ? `${API_BASE}/analytics/staff-report?period=custom&selected_date=${selectedDate}`
+        : `${API_BASE}/analytics/staff-report?period=${period}`;
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) setStaffReport(await res.json());
+    } catch (e) {
+      notify(lang === 'uz' ? 'Xodimlar hisobotini yuklashda xatolik' : 'Ошибка загрузки отчёта по сотрудникам', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const fetchTaxReport = async () => {
     setLoading(true);
@@ -8615,6 +9304,9 @@ function AnalyticsScreen({ token, notify, t }) {
             <button type="button" onClick={() => setSubView('finance')} className={`px-3 py-1 rounded-xl text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 ${subView === 'finance' ? 'atelier-card shadow-sm' : 'atelier-text-muted'}`}>
               <Icon name="chart" size={13} /><span>{lang === 'uz' ? 'Moliya' : 'Финансы'}</span>
             </button>
+            <button type="button" onClick={() => setSubView('staff')} className={`px-3 py-1 rounded-xl text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 ${subView === 'staff' ? 'atelier-card shadow-sm' : 'atelier-text-muted'}`}>
+              <Icon name="user" size={13} /><span>{lang === 'uz' ? 'Xodimlar' : 'Сотрудники'}</span>
+            </button>
             <button type="button" onClick={() => setSubView('insights')} className={`px-3 py-1 rounded-xl text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 ${subView === 'insights' ? 'atelier-card shadow-sm' : 'atelier-text-muted'}`}>
               <Icon name="sparkles" size={13} /><span>AI</span>
             </button>
@@ -8635,10 +9327,17 @@ function AnalyticsScreen({ token, notify, t }) {
             </div>
           )}
 
-          {subView === 'finance' && (
-            <div className="flex items-center gap-1 atelier-input rounded-2xl px-2.5 py-1 shrink-0">
-              <input type="date" value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)} className="bg-transparent text-[11px] font-semibold outline-none" />
-              {selectedDate && <button type="button" onClick={() => setSelectedDate('')} style={{ color: 'var(--danger-fg)' }} className="text-xs font-bold"><Icon name="close" size={12} /></button>}
+          {(subView === 'finance' || subView === 'staff') && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {subView === 'staff' && onOpenFamilyModal && (
+                <button type="button" onClick={onOpenFamilyModal} className="px-3 py-1.5 rounded-full atelier-btn-primary text-[11px] font-semibold">
+                  {lang === 'uz' ? 'Oila / PIN' : 'Семья / ПИН'}
+                </button>
+              )}
+              <div className="flex items-center gap-1 atelier-input rounded-2xl px-2.5 py-1">
+                <input type="date" value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)} className="bg-transparent text-[11px] font-semibold outline-none" />
+                {selectedDate && <button type="button" onClick={() => setSelectedDate('')} style={{ color: 'var(--danger-fg)' }} className="text-xs font-bold"><Icon name="close" size={12} /></button>}
+              </div>
             </div>
           )}
         </div>
@@ -8916,6 +9615,129 @@ function AnalyticsScreen({ token, notify, t }) {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        ))}
+
+        {subView === 'staff' && (loading || !staffReport ? (
+          <div className="py-16 text-center text-xs atelier-text-muted">{t.processing}</div>
+        ) : (
+          <div className="space-y-2.5 text-xs">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="atelier-card rounded-[24px] p-3">
+                <div className="text-[11px] atelier-text-muted">{lang === 'uz' ? 'Xodimlar / Onlayn' : 'Семья / На смене'}</div>
+                <div className="text-lg font-bold font-nums mt-0.5">
+                  {staffReport.totals?.staff_count || 0} <span style={{ color: 'var(--accent)' }} className="text-xs">({staffReport.totals?.active_now_count || 0} онлайн)</span>
+                </div>
+              </div>
+              <div className="atelier-card rounded-[24px] p-3">
+                <div className="text-[11px] atelier-text-muted">{lang === 'uz' ? 'Jami ish vaqti' : 'Отработано часов'}</div>
+                <div style={{ color: 'var(--accent)' }} className="text-base sm:text-lg font-bold font-nums mt-0.5">
+                  {lang === 'uz' ? staffReport.totals?.total_display_uz : staffReport.totals?.total_display_ru}
+                </div>
+                <div className="text-[10px] atelier-text-muted font-nums">{staffReport.totals?.total_worked_hours || 0} {lang === 'uz' ? 'soat' : 'ч'}</div>
+              </div>
+              <div className="atelier-card rounded-[24px] p-3">
+                <div className="text-[11px] atelier-text-muted">{lang === 'uz' ? 'Jami savdo' : 'Выручка команды'}</div>
+                <div className="text-base sm:text-lg font-bold font-nums mt-0.5">{formatMoney(staffReport.totals?.total_revenue || 0)}</div>
+                <div className="text-[10px] atelier-text-muted font-nums">{staffReport.totals?.total_sales_count || 0} {t.kpiReceiptsCount}</div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {safeArray(staffReport.staff).map((row) => {
+                const isExpanded = expandedStaffId === row.user_id;
+                return (
+                  <div key={row.user_id} className="atelier-card rounded-[24px] p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-xl shrink-0">{row.role === 'owner' ? '👑' : '👤'}</span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-sm">{row.full_name}</span>
+                            <span className="text-[10px] font-mono atelier-text-muted">@{row.username}</span>
+                            {row.is_online_now && (
+                              <span style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-soft-fg)' }} className="px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                🟢 {lang === 'uz' ? 'Hozir kassada' : 'Сейчас в кассе'}
+                              </span>
+                            )}
+                            {!row.is_active && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-400">
+                                {lang === 'uz' ? 'Nofaol' : 'Отключён'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] atelier-text-muted mt-0.5 font-nums">
+                            ⏱️ {lang === 'uz' ? 'Vaqt:' : 'Отработано:'}{' '}
+                            <strong style={{ color: 'var(--accent)' }}>{lang === 'uz' ? row.worked_display_uz : row.worked_display_ru}</strong>
+                            {' '}({row.worked_hours} {lang === 'uz' ? 'soat' : 'ч'}) • {row.sessions_count} {lang === 'uz' ? 'sessiya' : 'сес.'}
+                            {row.first_in_at && ` • ${row.first_in_at} → ${row.last_seen_at}`}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div style={{ color: 'var(--accent)' }} className="text-base font-bold font-nums">{formatMoney(row.revenue)}</div>
+                        <div className="text-[10px] atelier-text-muted font-nums">
+                          {row.sales_count} {t.kpiReceiptsCount} • {lang === 'uz' ? "O'rtacha" : 'Ср.'} {formatMoney(row.average_receipt)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px]">
+                      <div className="p-2 rounded-xl atelier-subtle">
+                        <div className="atelier-text-muted text-[10px]">{t.methodCash}</div>
+                        <div className="font-bold font-nums">{formatMoney(row.cash_total)}</div>
+                      </div>
+                      <div className="p-2 rounded-xl atelier-subtle">
+                        <div className="atelier-text-muted text-[10px]">{lang === 'uz' ? 'Karta / NFC' : 'Карта / NFC'}</div>
+                        <div className="font-bold font-nums">{formatMoney(row.card_total)}</div>
+                      </div>
+                      <div className="p-2 rounded-xl atelier-subtle">
+                        <div className="atelier-text-muted text-[10px]">{t.methodDebt}</div>
+                        <div style={{ color: 'var(--warm-fg)' }} className="font-bold font-nums">{formatMoney(row.debt_total)}</div>
+                      </div>
+                      <div className="p-2 rounded-xl atelier-subtle">
+                        <div className="atelier-text-muted text-[10px]">{lang === 'uz' ? 'Chegirma' : 'Скидки'}</div>
+                        <div className="font-bold font-nums">{formatMoney(row.discount_total)}</div>
+                      </div>
+                      <div className="p-2 rounded-xl atelier-subtle">
+                        <div className="atelier-text-muted text-[10px]">{lang === 'uz' ? 'Qaytarish' : 'Возвраты'}</div>
+                        <div style={{ color: row.refunds_count > 0 ? 'var(--danger-fg)' : undefined }} className="font-bold font-nums">
+                          {row.refunds_count} • {formatMoney(row.refunds_amount)}
+                        </div>
+                      </div>
+                      <div className="p-2 rounded-xl atelier-subtle">
+                        <div className="atelier-text-muted text-[10px]">{lang === 'uz' ? 'Qarz yig‘imi' : 'Собрано долгов'}</div>
+                        <div className="font-bold font-nums">{formatMoney(row.debt_payments_collected)}</div>
+                      </div>
+                    </div>
+
+                    {safeArray(row.recent_sessions).length > 0 && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedStaffId(isExpanded ? null : row.user_id)}
+                          className="text-[11px] font-semibold atelier-text-muted hover:underline"
+                        >
+                          {isExpanded
+                            ? (lang === 'uz' ? '▲ Kirishlar jurnalini yashirish' : '▲ Скрыть журнал смен и часов')
+                            : (lang === 'uz' ? `▼ Kirishlar va soatlar jurnali (${row.recent_sessions.length})` : `▼ Журнал входов и часов (${row.recent_sessions.length})`)}
+                        </button>
+                        {isExpanded && (
+                          <div className="mt-1.5 space-y-1 max-h-40 overflow-y-auto">
+                            {row.recent_sessions.map((s) => (
+                              <div key={s.id} className="px-2.5 py-1.5 rounded-xl atelier-subtle flex items-center justify-between text-[11px] font-nums">
+                                <span>{s.started_at} → {s.ended_at} <span className="opacity-70">({s.source})</span></span>
+                                <span style={{ color: 'var(--accent)' }} className="font-bold">{lang === 'uz' ? s.display_uz : s.display_ru}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         ))}

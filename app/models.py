@@ -90,6 +90,16 @@ class User(SQLModel, table=True):
     is_active: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utc_now)
 
+
+class StaffWorkSession(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    started_at: datetime = Field(default_factory=utc_now, index=True)
+    last_active_at: datetime = Field(default_factory=utc_now, index=True)
+    ended_at: Optional[datetime] = Field(default=None, index=True)
+    is_active: bool = Field(default=True, index=True)
+    source: str = Field(default="login")  # login, switch, heartbeat, activity
+
 class Category(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(unique=True, index=True)
