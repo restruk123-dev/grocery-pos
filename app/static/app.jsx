@@ -1187,6 +1187,234 @@ function SettingsModal({
   );
 }
 
+// ------------------- BILINGUAL CATEGORY, VOICE & FAST EXPIRY HELPERS -------------------
+function formatCategoryName(rawName, lang = 'uz') {
+  if (!rawName) return lang === 'ru' ? 'Без категории' : 'Kategoriyasiz';
+  const parts = String(rawName).split('/').map((s) => s.trim()).filter(Boolean);
+  if (parts.length >= 2) {
+    return lang === 'ru' ? parts[1] : parts[0];
+  }
+  return parts[0] || String(rawName);
+}
+
+const CATEGORY_HINT_RULES = [
+  { catKeys: ['sous', 'соус', 'консерв'], words: ['майонез', 'кетчуп', 'соус', 'горчиц', 'томат', 'горош', 'кукуруз', 'тушен', 'шпрот', 'консерв', 'уксус', 'приправ', 'ziravor', 'ketchup', 'mayonez', 'sous'] },
+  { catKeys: ['gazli', 'газиров', 'энергет'], words: ['кола', 'cola', 'fanta', 'pepsi', 'sprite', 'энергет', 'flash', 'red bull', 'лимонад', 'мохито', 'минерал', 'gazli', 'chortoq', 'hydrolife', 'вода'] },
+  { catKeys: ['sharbat', 'соки'], words: ['сок', 'нектар', 'морс', 'компот', 'dena', 'пико', 'sharbat', 'bliss', 'rich'] },
+  { catKeys: ['sut ', 'молоч'], words: ['молоко', 'сут', 'sut', 'кефир', 'qatiq', 'катык', 'ряжен', 'сметан', 'творог', 'йогурт', 'yogurt', 'сыр', 'pishloq', 'брынз', 'сливк', 'сгущ', 'курт'] },
+  { catKeys: ['tuxum', 'яйц', 'масло'], words: ['яйц', 'tuxum', 'тухум', 'сливочн', 'маргарин', 'подсолн', 'масло', 'yog\'', 'писта ёг', 'оливков'] },
+  { catKeys: ['non ', 'хлеб'], words: ['хлеб', 'нон', 'non', 'бухан', 'батон', 'булоч', 'лаваш', 'патыр', 'багет', 'корж', 'сухар'] },
+  { catKeys: ['go\'sht', 'мяс', 'колбас'], words: ['колбас', 'сосис', 'сард', 'ветчин', 'мяс', 'курин', 'филе', 'фарш', 'паштет', 'сервел', 'go\'sht', 'gosht', 'qazi'] },
+  { catKeys: ['makaron', 'макарон', 'лапш'], words: ['макарон', 'спагет', 'вермиш', 'рожки', 'лапш', 'доширак', 'роллтон', 'хлопь', 'мюсли', 'тез тайёр'] },
+  { catKeys: ['baqoliya', 'бакалея', 'круп'], words: ['рис', 'guruch', 'греч', 'мука', 'un', 'сахар', 'shakar', 'соль', 'tuz', 'перлов', 'овсян', 'геркул', 'фасол', 'горох', 'маш', 'чечевиц'] },
+  { catKeys: ['shirin', 'сладост', 'шоколад'], words: ['шоколад', 'конфет', 'печень', 'вафл', 'мармел', 'зефир', 'пряник', 'сникерс', 'mars', 'twix', 'bounty', 'альпен', 'батончик', 'торт', 'пирож', 'shokolad', 'konfet'] },
+  { catKeys: ['snek', 'снек', 'чипс'], words: ['чипс', 'lays', 'cheetos', 'doritos', 'сухарик', 'кириеш', 'хруст', 'семечк', 'pista', 'попкорн', 'снэк', 'снек', 'qurt'] },
+  { catKeys: ['yong\'oq', 'орех', 'мёд'], words: ['орех', 'миндал', 'фундук', 'арахис', 'фисташ', 'изюм', 'кураг', 'черносл', 'финик', 'мед', 'мёд', 'asal', 'bodom', 'mayiz'] },
+  { catKeys: ['meva', 'овощ'], words: ['картош', 'kartosh', 'лук', 'piyoz', 'пиёз', 'морков', 'sabzi', 'сабзи', 'помидор', 'огур', 'яблок', 'банан', 'апельс', 'лимон', 'капуст', 'зелен'] },
+  { catKeys: ['muzlat', 'замороз'], words: ['пельмен', 'чучвар', 'chuchvara', 'варен', 'котлет', 'блинчик', 'морожен', 'muzqaymoq', 'замороз'] },
+  { catKeys: ['choy', 'чай'], words: ['чай', 'choy', 'кофе', 'kofe', 'nescafe', 'jacobs', 'какао', 'цикор', 'greenfield', 'ahmad'] },
+  { catKeys: ['bolalar', 'детск', 'подгуз'], words: ['памперс', 'pampers', 'huggies', 'подгуз', 'таглик', 'детск', 'малыш', 'пюре', 'смесь', 'каша дет'] },
+  { catKeys: ['gigiena', 'гигиен', 'космет'], words: ['шампун', 'паста зуб', 'зубная', 'щетк', 'дезодор', 'крем', 'бритв', 'станок', 'проклад', 'тампон', 'гель для', 'уход'] },
+  { catKeys: ['kimyo', 'хими'], words: ['мыло', 'sovun', 'порошок', 'fairy', 'ariel', 'tide', 'persil', 'domestos', 'белизн', 'чистящ', 'моющее', 'средств', 'кондиционер'] },
+  { catKeys: ['qog\'oz', 'бумаж', 'хозтов'], words: ['бумага туал', 'туалетн', 'салфетк', 'полотенц', 'пакет', 'фольг', 'пленк', 'губк', 'перчат', 'батарей', 'спичк', 'свеч'] },
+  { catKeys: ['hayvon', 'корм'], words: ['корм', 'whiskas', 'felix', 'kitekat', 'pedigree', 'кошек', 'собак'] },
+  { catKeys: ['tamaki', 'табач'], words: ['сигарет', 'стик', 'табак', 'tamaki', 'sigaret', 'parliament', 'kent', 'winston', 'marlboro', 'rothmans', 'iqos', 'glo', 'зажигал'] },
+];
+
+function guessCategoryId(productName, categories) {
+  const low = String(productName || '').trim().toLowerCase();
+  const list = safeArray(categories);
+  if (!low || list.length === 0) return '';
+  for (const rule of CATEGORY_HINT_RULES) {
+    if (rule.words.some((w) => low.includes(w))) {
+      const found = list.find((c) => {
+        const cn = (c.name || '').toLowerCase();
+        return rule.catKeys.some((k) => cn.includes(k));
+      });
+      if (found) return String(found.id);
+    }
+  }
+  return '';
+}
+
+function parseSpokenProductPhrase(raw) {
+  let text = String(raw || '').trim();
+  if (!text) return null;
+  let salePrice = '';
+  let stock = '';
+
+  // Normalize spoken "14 тысяч / 14 минг / 14.5 тыс" -> "14000"
+  let work = text.replace(/(\d+(?:[.,]\d+)?)\s*(тысяч[и]?|тыс\.?|ming|минг)/gi, (_, numStr) => {
+    const val = Math.round(parseFloat(numStr.replace(',', '.')) * 1000);
+    return ` __PRICE_${val}__ `;
+  });
+
+  // Explicit quantity like "10 штук / 10 dona / 5 пачек"
+  work = work.replace(/(\d+(?:[.,]\d+)?)\s*(штук[и]?|шт\.?|dona|дона|упак(?:овок|овки|овка)?|пач(?:ек|ки|ка)?|quti|кути|блок(?:ов|а)?)/gi, (_, qStr) => {
+    stock = qStr.replace(',', '.');
+    return ' ';
+  });
+
+  const explicitPriceMatch = work.match(/__PRICE_(\d+)__/);
+  if (explicitPriceMatch) {
+    salePrice = explicitPriceMatch[1];
+    work = work.replace(/__PRICE_\d+__/g, ' ');
+  }
+
+  // Fallback price / trailing stock from standalone numbers >= 500 or trailing small count
+  if (!salePrice) {
+    const tokens = work.split(/\s+/).filter(Boolean);
+    const keepTokens = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const nextTok = (tokens[i + 1] || '').toLowerCase();
+      const isWeightOrVolume = /^(г|гр|кг|мл|л|литр|литров|g|gr|kg|ml|l)\.?$/i.test(nextTok);
+      if (/^\d{3,8}$/.test(tok) && !isWeightOrVolume && Number(tok) >= 500 && !salePrice) {
+        salePrice = tok;
+        continue;
+      }
+      if (salePrice && !stock && /^\d{1,3}$/.test(tok) && !isWeightOrVolume && Number(tok) > 0) {
+        stock = tok;
+        continue;
+      }
+      keepTokens.push(tok);
+    }
+    work = keepTokens.join(' ');
+  }
+
+  const cleanName = work.replace(/(сумм?|сўм|so'?m)/gi, ' ').replace(/\s+/g, ' ').trim();
+  return { name: cleanName || text, salePrice, stock };
+}
+
+function FastExpiryInput({ value, onChange, lang = 'uz' }) {
+  const isUz = lang === 'uz';
+  const formatDisplay = (iso) => {
+    if (!iso || iso.length < 10) return '';
+    return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
+  };
+  const [draft, setDraft] = useState(() => formatDisplay(value));
+  const hiddenDateRef = useRef(null);
+
+  useEffect(() => {
+    setDraft(formatDisplay(value));
+  }, [value]);
+
+  const toValidIso = (yyyy, mm, dd) => {
+    const y = Number(yyyy), m = Number(mm), d = Number(dd);
+    if (y < 2024 || y > 2040 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) return null;
+    return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  };
+
+  const handleText = (raw) => {
+    setDraft(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      onChange('');
+      return;
+    }
+    const sepMatch = trimmed.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+    if (sepMatch) {
+      const y = sepMatch[3].length === 2 ? `20${sepMatch[3]}` : sepMatch[3];
+      const iso = toValidIso(y, sepMatch[2], sepMatch[1]);
+      if (iso) { onChange(iso); return; }
+    }
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length === 8) {
+      const iso = toValidIso(digits.slice(4, 8), digits.slice(2, 4), digits.slice(0, 2));
+      if (iso) { onChange(iso); return; }
+    } else if (digits.length === 6) {
+      const iso = toValidIso(`20${digits.slice(4, 6)}`, digits.slice(2, 4), digits.slice(0, 2));
+      if (iso) { onChange(iso); return; }
+    } else if (digits.length === 4) {
+      const m = Number(digits.slice(0, 2));
+      const y = 2000 + Number(digits.slice(2, 4));
+      if (m >= 1 && m <= 12 && y >= 2025 && y <= 2040) {
+        const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        onChange(`${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`);
+      }
+    }
+  };
+
+  const applyPreset = (days, months) => {
+    const now = new Date();
+    if (months) now.setMonth(now.getMonth() + months);
+    if (days) now.setDate(now.getDate() + days);
+    const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    onChange(iso);
+  };
+
+  const presets = [
+    { label: isUz ? '+7k' : '+7д', days: 7 },
+    { label: isUz ? '+14k' : '+14д', days: 14 },
+    { label: isUz ? '+1oy' : '+1м', months: 1 },
+    { label: isUz ? '+3oy' : '+3м', months: 3 },
+    { label: isUz ? '+6oy' : '+6м', months: 6 },
+    { label: isUz ? '+1y' : '+1г', months: 12 },
+    { label: isUz ? '+2y' : '+2г', months: 24 },
+  ];
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1">
+        <input
+          type="text"
+          inputMode="numeric"
+          maxLength={10}
+          value={draft}
+          onChange={(e) => handleText(e.target.value)}
+          placeholder={isUz ? '150526 (KKOOYY) / 0527' : '150526 (ДДММГГ) / 0527'}
+          className="flex-1 min-w-0 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-mono"
+        />
+        <button
+          type="button"
+          onClick={() => hiddenDateRef.current?.showPicker ? hiddenDateRef.current.showPicker() : hiddenDateRef.current?.click()}
+          className="px-2 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"
+          title={isUz ? 'Kalendar' : 'Календарь'}
+        >
+          📅
+        </button>
+        {value && (
+          <button
+            type="button"
+            onClick={() => { setDraft(''); onChange(''); }}
+            className="px-2 py-1.5 rounded-xl bg-rose-500/15 text-rose-500 text-xs font-bold"
+            title={isUz ? 'Tozalash' : 'Убрать'}
+          >
+            ✕
+          </button>
+        )}
+        <input
+          ref={hiddenDateRef}
+          type="date"
+          value={value || ''}
+          onChange={(e) => onChange(e.target.value)}
+          className="sr-only"
+          tabIndex={-1}
+        />
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {presets.map((p) => (
+          <button
+            key={p.label}
+            type="button"
+            onClick={() => applyPreset(p.days, p.months)}
+            className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-400/30 hover:bg-indigo-500/25"
+          >
+            {p.label}
+          </button>
+        ))}
+        {value && (
+          <span className="text-[10px] font-mono font-bold text-emerald-600 dark:text-emerald-400 self-center ml-auto">
+            ✓ {formatDisplay(value)}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ------------------- REUSABLE UZBEKISTAN TAX & TOBACCO PRODUCT FIELDS -------------------
 function TaxProductFields({
   token, lang = 'uz', ikpuCode, setIkpuCode,
@@ -1436,7 +1664,7 @@ function EditProductModal({ token, product, categories: propCategories, onClose,
             <div>
               <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">{lang === "uz" ? "Kategoriya" : "Категория"}</label>
               <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-2 font-medium">
-                {safeArray(categories).map(c => <option key={c.id} value={c.id}>{c.name.split('/')[0].trim()}</option>)}
+                {safeArray(categories).map(c => <option key={c.id} value={c.id}>{formatCategoryName(c.name, lang)}</option>)}
               </select>
             </div>
           </div>
@@ -1469,20 +1697,20 @@ function EditProductModal({ token, product, categories: propCategories, onClose,
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2 items-end">
-            <div>
-              <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">{lang === "uz" ? "Yaroqlilik muddati:" : "Срок годности:"}</label>
-              <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5" />
-            </div>
+          <div className="space-y-2">
             <div>
               <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">{lang === "uz" ? "Birlik" : "Ед. изм."}</label>
               <select value={unit} onChange={(e) => setUnit(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5">
-                <option value="dona">dona</option>
-                <option value="kg">kg</option>
-                <option value="l">l</option>
-                <option value="quti">quti</option>
-                <option value="metr">metr</option>
+                <option value="dona">dona (шт)</option>
+                <option value="kg">kg (кг)</option>
+                <option value="l">l (литр)</option>
+                <option value="quti">quti (пачка)</option>
+                <option value="metr">metr (метр)</option>
               </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">{lang === "uz" ? "Yaroqlilik muddati (tezkor):" : "Срок годности (быстро):"}</label>
+              <FastExpiryInput value={expiryDate} onChange={setExpiryDate} lang={lang} />
             </div>
           </div>
 
@@ -3679,6 +3907,7 @@ function CameraScannerModal({ onScan, onClose, notify, t, lang }) {
 
 // ------------------- CREATE / EDIT PRODUCT MODAL -------------------
 function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = false, onClose, onSuccess, notify, t, lang }) {
+  const isUz = lang === 'uz';
   const [barcode, setBarcode] = useState(initialBarcode);
   const [noBarcode, setNoBarcode] = useState(false);
 
@@ -3689,6 +3918,7 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
         const randomCode = 'INT-' + Math.floor(100000 + Math.random() * 900000);
         setBarcode(randomCode);
       }
+      setExistingProduct(null);
       setIsQuick(true);
     } else {
       if (barcode.startsWith('INT-')) setBarcode('');
@@ -3699,6 +3929,8 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
     try { return localStorage.getItem('pos_last_category') || ''; } catch (e) { return ''; }
   });
   const [categories, setCategories] = useState([]);
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
   const [unit, setUnit] = useState(() => {
     try { return localStorage.getItem('pos_last_unit') || 'dona'; } catch (e) { return 'dona'; }
   });
@@ -3706,6 +3938,9 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
   const [salePrice, setSalePrice] = useState('');
   const [stockQuantity, setStockQuantity] = useState('1');
   const [expiryDate, setExpiryDate] = useState('');
+  const [pinCatAndExpiry, setPinCatAndExpiry] = useState(false);
+  const [existingProduct, setExistingProduct] = useState(null);
+  const [quickStockLoading, setQuickStockLoading] = useState(false);
   const [ikpuCode, setIkpuCode] = useState('');
   const [packageCode, setPackageCode] = useState('');
   const [vatRate, setVatRate] = useState(0);
@@ -3718,6 +3953,9 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
   const [loading, setLoading] = useState(false);
   const [addedCount, setAddedCount] = useState(0);
 
+  const catManualRef = useRef(false);
+  const nameInputRef = useRef(null);
+
   const pNum = Number(purchasePrice) || 0;
   const sNum = Number(salePrice) || 0;
   const marginPct = pNum > 0 && sNum > 0 ? Math.round(((sNum - pNum) / pNum) * 100) : 0;
@@ -3727,6 +3965,9 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
 
   useEffect(() => {
     fetchCategories();
+    if (initialBarcode && !initialBarcode.startsWith('INT-')) {
+      checkExistingBarcode(initialBarcode);
+    }
   }, []);
 
   const fetchCategories = async () => {
@@ -3754,21 +3995,116 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
     }
   };
 
+  const applyCategorySelection = (val) => {
+    setCategoryId(val);
+    const catObj = safeArray(categories).find((c) => String(c.id) === String(val));
+    const catName = (catObj?.name || '').toLowerCase();
+    if (catName.includes('tamaki') || catName.includes('табак')) {
+      setIsTobacco(true);
+      setRequiresMarking(true);
+    }
+  };
+
+  const checkExistingBarcode = async (rawCode) => {
+    const clean = String(rawCode || '').trim();
+    if (!clean || clean.startsWith('INT-')) {
+      setExistingProduct(null);
+      return false;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/products/barcode/${encodeURIComponent(clean)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (res.ok) {
+        const prod = await res.json();
+        setExistingProduct(prod);
+        playAudioCue('add');
+        return true;
+      }
+      setExistingProduct(null);
+      return false;
+    } catch (e) {
+      setExistingProduct(null);
+      return false;
+    }
+  };
+
+  const adjustExistingStock = async (delta) => {
+    if (!existingProduct || quickStockLoading) return;
+    setQuickStockLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/products/${existingProduct.id}/quick-stock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ delta })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Xatolik');
+      setExistingProduct((p) => (p ? { ...p, stock_quantity: data.stock_quantity } : null));
+      playAudioCue('success');
+      notify(isUz ? `${data.name}: qoldiq ${data.stock_quantity} ${data.unit}` : `${data.name}: остаток ${data.stock_quantity} ${data.unit}`);
+      onSuccess(data, { keepOpen: true });
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setQuickStockLoading(false);
+    }
+  };
+
+  const createQuickCategory = async () => {
+    const clean = newCatName.trim();
+    if (!clean) return;
+    try {
+      const res = await fetch(`${API_BASE}/products/categories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: clean })
+      });
+      const created = await res.json();
+      if (!res.ok) throw new Error(created.detail || 'Xatolik');
+      setCategories((prev) => (prev.some((c) => c.id === created.id) ? prev : [...prev, created]));
+      catManualRef.current = true;
+      setCategoryId(String(created.id));
+      setNewCatName('');
+      setAddingCat(false);
+      notify(isUz ? `Kategoriya qo'shildi: ${clean}` : `Категория добавлена: ${clean}`);
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleNameChange = (val) => {
+    setName(val);
+    if (!catManualRef.current && !pinCatAndExpiry) {
+      const guessed = guessCategoryId(val, categories);
+      if (guessed) applyCategorySelection(guessed);
+    }
+  };
+
   const startVoiceName = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      notify(lang === 'uz' ? "Ovozli kiritish qo'llab-quvvatlanmaydi" : "Голосовой ввод не поддерживается", 'error');
+      notify(isUz ? "Ovozli kiritish qo'llab-quvvatlanmaydi" : "Голосовой ввод не поддерживается", 'error');
       return;
     }
     try {
       const rec = new SpeechRecognition();
-      rec.lang = lang === 'uz' ? 'uz-UZ' : 'ru-RU';
+      rec.lang = isUz ? 'uz-UZ' : 'ru-RU';
       setVoiceActive(true);
-      notify(lang === 'uz' ? "Eshitilmoqda... tovar nomini ayting" : "Слушаю... назовите товар", 'info');
+      notify(isUz ? "Ayting: masalan «Koka Kola 1.5 14000 10 dona»" : "Диктуйте: напр. «Кока Кола 1.5 14000 10 шт»", 'info');
       rec.onresult = (e) => {
         setVoiceActive(false);
         const spoken = e.results[0][0].transcript;
-        setName(spoken);
+        const parsed = parseSpokenProductPhrase(spoken);
+        if (parsed) {
+          setName(parsed.name);
+          if (parsed.salePrice) setSalePrice(parsed.salePrice);
+          if (parsed.stock) setStockQuantity(parsed.stock);
+          if (!catManualRef.current && !pinCatAndExpiry) {
+            const guessed = guessCategoryId(parsed.name, categories);
+            if (guessed) applyCategorySelection(guessed);
+          }
+        }
       };
       rec.onerror = () => setVoiceActive(false);
       rec.onend = () => setVoiceActive(false);
@@ -3780,7 +4116,7 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
 
   const saveProduct = async (scanNext = false) => {
     if (!barcode.trim() || !name.trim() || !salePrice) {
-      notify(lang === 'uz' ? "Shtrixkod, nom va sotish narxini to'ldiring" : "Заполните штрихкод, название и цену", 'error');
+      notify(isUz ? "Shtrixkod, nom va sotish narxini to'ldiring" : "Заполните штрихкод, название и цену", 'error');
       return;
     }
     setLoading(true);
@@ -3817,17 +4153,21 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Mahsulot yaratishda xatolik');
       playAudioCue('success');
-      notify(lang === 'uz' ? `Qo'shildi: ${name}` : `Добавлено: ${name}`);
+      notify(isUz ? `Qo'shildi: ${name}` : `Добавлено: ${name}`);
       onSuccess(data, { keepOpen: scanNext });
       if (scanNext) {
         setAddedCount(prev => prev + 1);
         setBarcode('');
         setNoBarcode(false);
+        setExistingProduct(null);
         setName('');
         setPurchasePrice('');
         setSalePrice('');
         setStockQuantity('1');
-        setExpiryDate('');
+        if (!pinCatAndExpiry) {
+          setExpiryDate('');
+          catManualRef.current = false;
+        }
         setIkpuCode('');
         setPackageCode('');
         setIsTobacco(false);
@@ -3856,15 +4196,22 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
         <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800 mb-3 shrink-0">
           <div className="flex items-center gap-2">
             <span className="text-xl">➕</span>
-            <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
-              {t.addProductTitle || "Yangi tovar qo'shish"}
-            </h3>
+            <div>
+              <h3 className="font-bold text-base text-slate-900 dark:text-slate-100 leading-tight">
+                {t.addProductTitle || "Yangi tovar qo'shish"}
+              </h3>
+              {addedCount > 0 && (
+                <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                  ✅ +{addedCount} {isUz ? "ta qo'shildi" : "добавлено в этой серии"}
+                </div>
+              )}
+            </div>
           </div>
           <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600 text-lg p-1">✕</button>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1">
-          {/* Barcode with Camera Scan button */}
+          {/* Barcode with Duplicate Guard & Camera Scan button */}
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
@@ -3879,7 +4226,7 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
                     : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400'
                 }`}
               >
-                📦 {lang === 'uz' ? "Shtrixkodsiz (Ichki kod)" : "Без штрихкода"}
+                📦 {isUz ? "Shtrixkodsiz (Ichki kod)" : "Без штрихкода"}
               </button>
             </div>
             <div className="flex gap-1.5">
@@ -3887,11 +4234,20 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
                 type="text"
                 placeholder="4607000000001"
                 value={barcode}
-                onChange={(e) => setBarcode(e.target.value)}
+                onChange={(e) => { setBarcode(e.target.value); if (existingProduct) setExistingProduct(null); }}
+                onBlur={() => checkExistingBarcode(barcode)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && barcode.trim()) {
+                    e.preventDefault();
+                    checkExistingBarcode(barcode).then((found) => {
+                      if (!found) nameInputRef.current?.focus();
+                    });
+                  }
+                }}
                 className="flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                 required
               />
-              <VoiceInputBtn onResult={(txt) => setBarcode(txt.replace(/\D/g, ''))} lang={lang} title="Shtrixkodni ovoz bilan aytish" />
+              <VoiceInputBtn onResult={(txt) => { const c = txt.replace(/\D/g, ''); setBarcode(c); checkExistingBarcode(c); }} lang={lang} title="Shtrixkod" />
               <button
                 type="button"
                 onClick={() => setCameraActive(true)}
@@ -3902,17 +4258,55 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
             </div>
           </div>
 
-          {/* Product Name with Voice Search button */}
+          {/* Instant Duplicate Banner when another phone already scanned this item */}
+          {existingProduct && (
+            <div className="p-3 rounded-2xl bg-indigo-500/15 border border-indigo-400/50 space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-bold text-indigo-600 dark:text-indigo-300">
+                    ✅ {isUz ? 'Bu tovar bazada bor!' : 'Товар уже есть в базе!'}
+                  </div>
+                  <div className="font-bold text-sm mt-0.5">{existingProduct.name}</div>
+                  <div className="text-[11px] font-mono opacity-80">
+                    {formatMoney(existingProduct.sale_price)} • {isUz ? 'Qoldiq:' : 'Остаток:'} <strong>{existingProduct.stock_quantity} {existingProduct.unit}</strong>
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[1, 5, 10].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    disabled={quickStockLoading}
+                    onClick={() => adjustExistingStock(d)}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs disabled:opacity-50"
+                  >
+                    +{d}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => { setBarcode(''); setExistingProduct(null); setCameraActive(true); }}
+                  className="ml-auto px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs"
+                >
+                  📷 {isUz ? 'Keyingisini skan' : 'След. скан'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Product Name with Smart Voice Search ("Name Price Qty") */}
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
               {t.productNameLabel || "Mahsulot nomi *"}
             </label>
             <div className="flex gap-2">
               <input
+                ref={nameInputRef}
                 type="text"
-                placeholder="Buxanka non oq / Coca-Cola 1.5L"
+                placeholder={isUz ? "Koka Kola 1.5L (yoki mikrofon: nom narx soni)" : "Майонез Оливьез 350г (или 🎙️: название цена шт)"}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => handleNameChange(e.target.value)}
                 className="flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                 required
               />
@@ -3922,40 +4316,78 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
                 className={`px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1 ${
                   voiceActive ? 'bg-rose-600 text-white animate-pulse' : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm'
                 }`}
+                title={isUz ? 'Ovoz bilan nom, narx va sonini aytish' : 'Надиктовать: название, цену и количество'}
               >
                 <span>🎙️</span>
               </button>
             </div>
           </div>
 
-          {/* Category & Unit */}
+          {/* Sale Price (+ x000 button) & Optional Purchase Price */}
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">{t.categoryLabel || "Kategoriya"}</label>
-              <select
-                value={categoryId}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setCategoryId(val);
-                  const catObj = safeArray(categories).find(c => String(c.id) === String(val));
-                  const catName = (catObj?.name || '').toLowerCase();
-                  if (catName.includes('tamaki') || catName.includes('табак')) {
-                    setIsTobacco(true);
-                    setRequiresMarking(true);
-                  }
-                }}
-                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-medium"
-              >
-                {safeArray(categories).length === 0 ? (
-                  <option value="">{lang === 'uz' ? "Kategoriya yo'q" : "Без категории"}</option>
-                ) : (
-                  safeArray(categories).map((c) => (
-                    <option key={c.id} value={c.id}>{c.name ? c.name.split('/')[0].trim() : c.name}</option>
-                  ))
-                )}
-              </select>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">{t.salePriceLabel || "Sotish narxi *"}</label>
+              <div className="flex gap-1">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="18000"
+                  value={salePrice}
+                  onChange={(e) => setSalePrice(e.target.value)}
+                  className="min-w-0 flex-1 bg-slate-50 dark:bg-slate-800 border border-emerald-400 dark:border-emerald-600 rounded-xl px-3 py-2 text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const n = Number(salePrice);
+                    if (n > 0 && n < 1000) setSalePrice(String(Math.round(n * 1000)));
+                  }}
+                  className="px-2 py-2 rounded-xl bg-emerald-600/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 font-mono font-bold text-[11px] shrink-0"
+                  title="×1000"
+                >
+                  000
+                </button>
+              </div>
             </div>
             <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                {isUz ? "Kirim narx (ixtiyoriy)" : "Закуп (необяз.)"}
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                placeholder="0"
+                value={purchasePrice}
+                onChange={(e) => setPurchasePrice(e.target.value)}
+                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono"
+              />
+            </div>
+          </div>
+
+          {pNum > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-1.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 px-2.5 py-1.5 rounded-xl text-xs">
+              <span className="font-bold text-emerald-700 dark:text-emerald-300">💰 {isUz ? "Foyda:" : "Маржа:"} {formatMoney(sNum - pNum)} ({marginPct}%)</span>
+              <div className="flex gap-1">
+                {[15, 20, 25, 30].map(pct => (
+                  <button key={pct} type="button" onClick={() => applyMarkup(pct)} className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-emerald-300 font-bold text-[11px]">+{pct}%</button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Stock & Unit */}
+          <div className="grid grid-cols-12 gap-2 items-start">
+            <div className="col-span-7">
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">{t.stockQtyLabel || "Boshlang'ich qoldiq"}</label>
+              <input type="number" step="any" inputMode="decimal" value={stockQuantity} onChange={(e) => setStockQuantity(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono font-bold" />
+              <div className="flex flex-wrap gap-1 mt-1">
+                {[1, 5, 10, 20, 50].map(q => (
+                  <button key={q} type="button" onClick={() => setStockQuantity(String(q))} className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold border ${Number(stockQuantity) === q ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>{q}</button>
+                ))}
+              </div>
+            </div>
+            <div className="col-span-5">
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">{t.unitLabel || "Birlik"}</label>
               <select value={unit} onChange={(e) => setUnit(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-medium">
                 <option value="dona">dona (шт)</option>
@@ -3967,47 +4399,63 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
             </div>
           </div>
 
-          {/* Prices + Quick Markup */}
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">{t.purchasePriceLabel || "Kirim narxi"}</label>
-              <input type="number" placeholder="4000" value={purchasePrice} onChange={(e) => setPurchasePrice(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono" />
+          {/* Bilingual Category + Inline Add (+) */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">{t.categoryLabel || "Kategoriya"}</label>
+              <label className="flex items-center gap-1 cursor-pointer text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">
+                <input type="checkbox" checked={pinCatAndExpiry} onChange={(e) => setPinCatAndExpiry(e.target.checked)} className="rounded text-indigo-600" />
+                <span>📌 {isUz ? 'Kategoriya/muddatni saqlab qolish' : 'Закрепить категорию и срок'}</span>
+              </label>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">{t.salePriceLabel || "Sotish narxi *"}</label>
-              <input type="number" placeholder="5500" value={salePrice} onChange={(e) => setSalePrice(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-800 border border-emerald-400 dark:border-emerald-600 rounded-xl px-3 py-2 text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400" required />
+            <div className="flex gap-1.5">
+              <select
+                value={categoryId}
+                onChange={(e) => {
+                  catManualRef.current = true;
+                  applyCategorySelection(e.target.value);
+                }}
+                className="flex-1 min-w-0 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-medium"
+              >
+                {safeArray(categories).length === 0 ? (
+                  <option value="">{isUz ? "Kategoriya yo'q" : "Без категории"}</option>
+                ) : (
+                  safeArray(categories).map((c) => (
+                    <option key={c.id} value={c.id}>{formatCategoryName(c.name, lang)}</option>
+                  ))
+                )}
+              </select>
+              <button
+                type="button"
+                onClick={() => setAddingCat(!addingCat)}
+                className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold shrink-0"
+                title={isUz ? "Yangi kategoriya qo'shish" : "Создать категорию"}
+              >
+                {addingCat ? '✕' : '+'}
+              </button>
             </div>
+            {addingCat && (
+              <div className="flex gap-1.5 mt-1.5">
+                <input
+                  type="text"
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  placeholder={isUz ? "Yangi kategoriya nomi..." : "Название новой категории..."}
+                  className="flex-1 bg-slate-50 dark:bg-slate-800 border border-indigo-400 rounded-xl px-2.5 py-1.5 text-xs"
+                />
+                <button type="button" onClick={createQuickCategory} className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">
+                  {isUz ? "Qo'shish" : "Создать"}
+                </button>
+              </div>
+            )}
           </div>
 
-          {pNum > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-1.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 px-2.5 py-1.5 rounded-xl text-xs">
-              <span className="font-bold text-emerald-700 dark:text-emerald-300">💰 {lang === "uz" ? "Foyda:" : "Маржа:"} {formatMoney(sNum - pNum)} ({marginPct}%)</span>
-              <div className="flex gap-1">
-                {[15, 20, 25, 30].map(pct => (
-                  <button key={pct} type="button" onClick={() => applyMarkup(pct)} className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-emerald-300 font-bold text-[11px]">+{pct}%</button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Stock & Expiry & Quick toggle */}
-          <div className="grid grid-cols-2 gap-2 items-start">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">{t.stockQtyLabel || "Boshlang'ich qoldiq"}</label>
-              <input type="number" step="any" value={stockQuantity} onChange={(e) => setStockQuantity(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono font-bold" />
-              <div className="flex flex-wrap gap-1 mt-1">
-                {[1, 5, 10, 20, 50].map(q => (
-                  <button key={q} type="button" onClick={() => setStockQuantity(String(q))} className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold border ${Number(stockQuantity) === q ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>{q}</button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">{lang === 'uz' ? "Yaroqlilik muddati:" : "Срок годности:"}</label>
-              <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs" />
-              {addedCount > 0 && (
-                <div className="mt-1 text-[10px] font-bold text-emerald-600">✅ +{addedCount} {lang === 'uz' ? "ta qo'shildi" : "добавлено"}</div>
-              )}
-            </div>
+          {/* Ultra-Fast Expiry Date (Preset chips + numeric DDMMYY / MMYY) */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              {isUz ? "Yaroqlilik muddati (tezkor):" : "Срок годности (быстро без календаря):"}
+            </label>
+            <FastExpiryInput value={expiryDate} onChange={setExpiryDate} lang={lang} />
           </div>
 
           <TaxProductFields
@@ -4030,7 +4478,7 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
 
           <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-800 dark:text-slate-200 pt-1">
             <input type="checkbox" checked={isQuick} onChange={(e) => setIsQuick(e.target.checked)} className="w-4 h-4 rounded text-emerald-600" />
-            <span>⚡ {lang === 'uz' ? "Tezkor tovar (Kassada 1-bosish)" : "Быстрый товар на кассе"}</span>
+            <span>⚡ {isUz ? "Tezkor tovar (Kassada 1-bosish)" : "Быстрый товар на кассе"}</span>
           </label>
         </div>
 
@@ -4039,7 +4487,7 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
             {t.cancelBtn}
           </button>
           <button type="button" disabled={loading} onClick={() => saveProduct(true)} className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-40 shadow transition">
-            🔄 {lang === 'uz' ? "Saqlash + Skan" : "Сохр. + Скан"}
+            🔄 {isUz ? "Saqlash + Skan" : "Сохр. + Скан"}
           </button>
           <button type="submit" disabled={loading} className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40 shadow transition">
             {loading ? t.saving : t.saveBtn}
@@ -4049,10 +4497,16 @@ function CreateProductModal({ token, initialBarcode = '', autoScanOnMount = fals
 
       {cameraActive && (
         <CameraScannerModal
-          onScan={(scanned) => {
+          onScan={async (scanned) => {
             setBarcode(scanned);
             setCameraActive(false);
-            notify((lang === 'uz' ? "Shtrixkod o'qildi: " : "Штрихкод считан: ") + scanned);
+            const found = await checkExistingBarcode(scanned);
+            if (found) {
+              notify(isUz ? `Bazada bor: ${scanned}` : `Уже в базе: ${scanned}`, 'info');
+            } else {
+              notify((isUz ? "Shtrixkod o'qildi: " : "Штрихкод считан: ") + scanned);
+              setTimeout(() => nameInputRef.current?.focus(), 80);
+            }
           }}
           onClose={() => setCameraActive(false)}
           notify={notify}
@@ -7490,7 +7944,7 @@ function PosScreen({ token, notify, isOwner, t, lang: propLang, setLang: propSet
                       onClick={() => setSelectedCategory(cat.id === selectedCategory ? null : cat.id)}
                       className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${selectedCategory === cat.id ? 'atelier-btn-primary' : 'atelier-btn-soft'}`}
                     >
-                      {cat.name ? cat.name.split('/')[0].trim() : cat.name}
+                      {formatCategoryName(cat.name, lang)}
                     </button>
                   ))}
                   <button
@@ -8577,7 +9031,7 @@ function CatalogScreen({ token, notify, isOwner, t, lang: propLang }) {
               </button>
               {safeArray(categories).map(cat => (
                 <button key={cat.id} type="button" onClick={() => { setSelectedCategory(cat.id === selectedCategory ? null : cat.id); setSkip(0); }} className={`px-3 py-1 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${selectedCategory === cat.id ? 'atelier-pill-active' : 'atelier-btn-soft atelier-text-muted'}`}>
-                  {cat.name ? cat.name.split('/')[0].trim() : cat.name}
+                  {formatCategoryName(cat.name, lang)}
                 </button>
               ))}
             </div>
@@ -8642,7 +9096,7 @@ function CatalogScreen({ token, notify, isOwner, t, lang: propLang }) {
                           <span className="truncate">{p.name}</span>
                         </div>
                         <div className="text-[11px] font-nums atelier-text-muted mt-0.5 truncate">
-                          {p.barcode} • {p.category_name?.split('/')[0]?.trim()}
+                          {p.barcode} • {formatCategoryName(p.category_name, lang)}
                         </div>
                       </div>
                       <div className="text-right shrink-0">

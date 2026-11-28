@@ -1049,7 +1049,7 @@ def test_full_e2e_store_workflow_0_to_100(session):
     assert client.get("/health").status_code == 200
     html_res = client.get("/")
     assert html_res.status_code == 200
-    assert "app.css?v=15" in html_res.text and "app.js?v=15" in html_res.text
+    assert "app.css?v=16" in html_res.text and "app.js?v=16" in html_res.text
 
     # 2. Multi-store & Tax Profile setup
     st_res = client.post("/api/v1/pos/stores", json={"name": "Markaziy Savdo", "store_type": "grocery"}, headers=headers)
@@ -1495,6 +1495,37 @@ def test_postgresql_dialect_sql_compatibility():
             text = fh.read()
         assert "func.round(" not in text, f"Unsafe func.round found in {path}"
         assert "func.max(" not in text, f"Unsafe 2-arg func.max found in {path}"
+
+
+def test_expanded_bilingual_categories_and_quick_stock_intake(session):
+    from app.seed import ensure_default_categories
+    cat_map = ensure_default_categories(session)
+    assert len(cat_map) >= 22
+    assert any("Соусы" in k and "/" in k for k in cat_map)
+    assert any("Снеки" in k and "/" in k for k in cat_map)
+
+    owner_tok = client.post("/api/v1/auth/token", json={"username": "owner", "password": "owner123"}).json()["access_token"]
+    h = {"Authorization": f"Bearer {owner_tok}"}
+    cashier_tok = client.post("/api/v1/auth/token", json={"username": "cashier_aziza", "password": "cashier123"}).json()["access_token"]
+    ch = {"Authorization": f"Bearer {cashier_tok}"}
+
+    # Custom inline category creation
+    cat_res = client.post("/api/v1/products/categories", json={"name": "Kantselyariya / Канцтовары"}, headers=h)
+    assert cat_res.status_code == 200
+    assert cat_res.json()["name"] == "Kantselyariya / Канцтовары"
+
+    # Quick-stock endpoint for multi-phone shelf intake
+    prod = session.exec(select(Product).where(Product.barcode == "4780009999999")).first()
+    start_stock = float(prod.stock_quantity)
+    assert client.post(f"/api/v1/products/{prod.id}/quick-stock", json={"delta": 5}, headers=ch).status_code == 403
+
+    inc = client.post(f"/api/v1/products/{prod.id}/quick-stock", json={"delta": 5}, headers=h)
+    assert inc.status_code == 200
+    assert inc.json()["stock_quantity"] == round(start_stock + 5.0, 3)
+
+    dec_bad = client.post(f"/api/v1/products/{prod.id}/quick-stock", json={"delta": -99999}, headers=h)
+    assert dec_bad.status_code == 400
+
 
 
 

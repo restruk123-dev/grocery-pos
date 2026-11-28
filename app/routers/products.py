@@ -6,13 +6,14 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from sqlalchemy import update as sa_update
 from sqlmodel import Session, select, func, or_, delete
 from sqlalchemy.exc import IntegrityError
 
-from ..database import get_session
+from ..database import get_session, sqlite_write_lock, sql_round
 from ..models import (
     Product, Category, User, UserRole, Sale, SaleItem,
-    SaleRefund, SaleRefundItem, InventoryAct, InventoryActItem, StockMovement,
+    SaleRefund, SaleRefundItem, InventoryAct, InventoryActItem, StockMovement, StockMovementType,
     CashShift, CashShiftAction,
     SupplierInvoice, SupplierInvoiceItem, SystemSetting,
     Expense, Debtor, DebtTransaction, Supplier
@@ -125,6 +126,10 @@ class CategoryCreate(BaseModel):
 class ClearStoreRequest(BaseModel):
     confirmation: str = Field(..., min_length=1, max_length=64)
     current_password: str = Field(..., min_length=1, max_length=1024)
+
+class QuickStockDeltaRequest(BaseModel):
+    delta: float = Field(..., ge=-100000.0, le=100000.0)
+    note: Optional[str] = Field(default=None, max_length=255)
 
 class ProductResponse(BaseModel):
     id: int
@@ -725,3 +730,66 @@ def create_category(
     session.commit()
     session.refresh(cat)
     return cat
+
+
+@router.post("/{product_id}/quick-stock", response_model=dict)
+def quick_adjust_stock(
+    product_id: int,
+    data: QuickStockDeltaRequest,
+    current_user: User = Depends(require_role([UserRole.OWNER])),
+    session: Session = Depends(get_session),
+):
+    """Atomically increment or decrement stock for fast multi-phone shelf intake."""
+    delta = round(float(data.delta), 3)
+    if delta == 0:
+        raise HTTPException(status_code=400, detail="Miqdor 0 bo'lmasligi kerak / Количество не должно быть равно 0")
+    with sqlite_write_lock(session):
+        product = session.get(Product, product_id)
+        if not product or not product.is_active:
+            raise HTTPException(status_code=404, detail="Mahsulot topilmadi / Товар не найден")
+        if delta < 0:
+            upd = session.exec(
+                sa_update(Product)
+                .where(Product.id == product_id, func.coalesce(Product.stock_quantity, 0.0) + delta >= 0.0)
+                .values(
+                    stock_quantity=sql_round(func.coalesce(Product.stock_quantity, 0.0) + delta, 3),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+            if upd.rowcount == 0:
+                raise HTTPException(status_code=400, detail="Qoldiq 0 dan kam bo'lishi mumkin emas / Остаток не может быть меньше 0")
+        else:
+            session.exec(
+                sa_update(Product)
+                .where(Product.id == product_id)
+                .values(
+                    stock_quantity=sql_round(func.coalesce(Product.stock_quantity, 0.0) + delta, 3),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+        session.flush()
+        session.refresh(product)
+        new_stock = round(float(product.stock_quantity or 0.0), 3)
+        prev_stock = round(new_stock - delta, 3)
+        session.add(StockMovement(
+            product_id=product.id,
+            movement_type=StockMovementType.MANUAL_CORRECTION,
+            quantity_delta=delta,
+            previous_stock=prev_stock,
+            new_stock=new_stock,
+            cost_price=product.purchase_price,
+            unit_price=product.sale_price,
+            reference_id="QUICK-INTAKE",
+            note=data.note or f"Tezkor qabul: {delta:+g} {product.unit}",
+            created_by_user_id=current_user.id,
+            created_at=datetime.now(timezone.utc),
+        ))
+        session.commit()
+    return {
+        "id": product.id,
+        "name": product.name,
+        "barcode": product.barcode,
+        "stock_quantity": new_stock,
+        "unit": product.unit,
+        "message": f"{product.name}: {new_stock} {product.unit}",
+    }

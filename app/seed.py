@@ -22,6 +22,17 @@ CATEGORIES_DATA = [
     {"name": "Choy va kofe / Чай и кофе", "description": "Ko'k choy 95, qora choy, eriydigan va donador kofe", "icon": "coffee"},
     {"name": "Maishiy kimyo / Бытовая химия", "description": "Kir yuvish kukuni, sovun, idish yuvish vositalari, salfetkalar", "icon": "sparkles"},
     {"name": "Tamaki mahsulotlari / Табачные изделия", "description": "Sigaretalar, stiklar, tamaki (Asl Belgisi DataMatrix 18+)", "icon": "cigarette"},
+    {"name": "Tuxum va yog'lar / Яйца, растительное и сливочное масло", "description": "Tuxum, pista yog'i, kungaboqar yog'i, sariyog', margarin", "icon": "egg"},
+    {"name": "Gazli suv va energetiklar / Газировка, вода и энергетики", "description": "Kola, fanta, gazsiz suv, energetik ichimliklar", "icon": "cup-soda"},
+    {"name": "Souslar, konserva va ziravorlar / Соусы, майонез, кетчуп и консервы", "description": "Mayonez, ketchup, gorchitsa, konserva, ziravor va murchlar", "icon": "utensils"},
+    {"name": "Makaron va tez tayyor / Макароны, лапша и сухие завтраки", "description": "Spagetti, rollton, lapsha, myusli, nonushta yormalari", "icon": "wheat"},
+    {"name": "Sneklar, chipslar va pista / Снеки, чипсы, сухарики и семечки", "description": "Chipslar, suxariklar, qurt, pista, popkorn", "icon": "flame"},
+    {"name": "Yong'oq, quruq meva va asal / Орехи, сухофрукты и мёд", "description": "Bodom, yong'oq, mayiz, turshak, asal", "icon": "sprout"},
+    {"name": "Bolalar ozuqasi va tagliklar / Детское питание и подгузники", "description": "Tagliklar (pampers), bolalar pyuresi, sutli aralashmalar", "icon": "baby"},
+    {"name": "Shaxsiy gigiena va kosmetika / Личная гигиена и косметика", "description": "Shampun, tish pastasi, cho'tka, dezodorant, krem, sovun", "icon": "sparkles"},
+    {"name": "Qog'oz va xo'jalik tovarlari / Бумажные и хозтовары", "description": "Hojatxona qog'ozi, salfetka, paket, gubka, batareyka, gugurt", "icon": "box"},
+    {"name": "Hayvonlar uchun ozuqa / Корм для животных", "description": "Mushuk va itlar uchun quruq va ho'l ozuqa", "icon": "paw"},
+    {"name": "Boshqa tovarlar / Разное и прочие товары", "description": "Kantselyariya va boshqa mayda tovarlar", "icon": "tag"},
 ]
 
 PRODUCT_TEMPLATES = {
