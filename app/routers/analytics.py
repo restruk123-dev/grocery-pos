@@ -571,6 +571,10 @@ def get_staff_work_and_sales_report(
         u_ref_amt = round(sum(float(r.total_refund_amount or 0.0) for r in u_refs), 2)
         u_debt_coll = debt_coll_by_user.get(u.id, 0.0)
 
+        is_deleted = "__deleted_" in (u.username or "")
+        if is_deleted and worked_seconds == 0 and u_cnt == 0 and u_ref_cnt == 0 and u_debt_coll == 0:
+            continue
+
         dur = _format_duration_display(worked_seconds)
         total_worked_seconds += worked_seconds
         total_revenue = round(total_revenue + u_rev, 2)

@@ -6,10 +6,24 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi import Request
 from pydantic import BaseModel, Field
+from sqlalchemy import delete as sa_delete
 from sqlmodel import Session, select
 
 from ..database import get_session, sqlite_write_lock
-from ..models import User, UserRole, StaffWorkSession, utc_now
+from ..models import (
+    User,
+    UserRole,
+    StaffWorkSession,
+    Sale,
+    CashShift,
+    CashShiftAction,
+    SaleRefund,
+    DebtTransaction,
+    Expense,
+    StockMovement,
+    InventoryAct,
+    utc_now,
+)
 from ..auth import verify_password, hash_password, needs_password_rehash, create_access_token, get_current_user, require_role
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -347,20 +361,27 @@ def create_cashier(
     current_user: User = Depends(require_role([UserRole.OWNER])),
     session: Session = Depends(get_session),
 ):
-    username = request.username.strip()
+    username = request.username.strip().lower()
     if session.exec(select(User).where(User.username == username)).first():
-        raise HTTPException(status_code=409, detail="Username already exists")
+        raise HTTPException(status_code=409, detail="Этот логин уже занят / Login allaqachon band")
     user = User(
         username=username,
         full_name=request.full_name.strip(),
         role=UserRole.CASHIER,
         hashed_password=hash_password(request.password),
         is_active=True,
+        created_at=utc_now(),
     )
     session.add(user)
     session.commit()
     session.refresh(user)
-    return {"id": user.id, "username": user.username, "full_name": user.full_name, "role": user.role.value}
+    return {
+        "id": user.id,
+        "username": user.username,
+        "full_name": user.full_name,
+        "role": user.role.value,
+        "is_active": user.is_active,
+    }
 
 
 @router.get("/family", response_model=list[dict])
@@ -368,9 +389,11 @@ def list_family_accounts(
     current_user: User = Depends(require_role([UserRole.OWNER])),
     session: Session = Depends(get_session),
 ):
-    """Owner endpoint listing all family/staff accounts with current online state."""
+    """Owner endpoint listing active/disabled family & staff accounts (excluding hard/soft deleted)."""
     now = utc_now()
-    users = session.exec(select(User).order_by(User.role, User.id)).all()
+    users = session.exec(
+        select(User).where(~User.username.contains("__deleted_")).order_by(User.role, User.id)
+    ).all()
     active_sessions = session.exec(
         select(StaffWorkSession).where(StaffWorkSession.is_active == True)
     ).all()
@@ -400,13 +423,13 @@ def update_family_user(
     current_user: User = Depends(require_role([UserRole.OWNER])),
     session: Session = Depends(get_session),
 ):
-    """Update a family account's display name, username, active status, or 4-digit PIN (Owner only)."""
+    """Update any family/staff account's display name, username, active status, or 4-digit PIN (Owner only)."""
     target = session.get(User, user_id)
-    if not target:
+    if not target or "__deleted_" in (target.username or ""):
         raise HTTPException(status_code=404, detail="Сотрудник не найден")
 
     if req.username is not None:
-        clean_u = req.username.strip()
+        clean_u = req.username.strip().lower()
         if clean_u != target.username:
             dup = session.exec(select(User).where(User.username == clean_u)).first()
             if dup and dup.id != target.id:
@@ -429,13 +452,64 @@ def update_family_user(
     session.add(target)
     session.commit()
     session.refresh(target)
-    return {
+    out = {
         "id": target.id,
         "username": target.username,
         "full_name": target.full_name,
         "role": target.role.value,
         "is_active": target.is_active,
     }
+    if target.id == current_user.id:
+        out["access_token"] = create_access_token(data={"sub": target.username, "role": target.role.value})
+    return out
+
+
+@router.delete("/users/{user_id}", response_model=dict)
+def delete_cashier_account(
+    user_id: int,
+    current_user: User = Depends(require_role([UserRole.OWNER])),
+    session: Session = Depends(get_session),
+):
+    """Delete a cashier account (hard delete if unused; safe archive preserving accounting integrity otherwise)."""
+    with sqlite_write_lock(session):
+        target = session.get(User, user_id)
+        if not target or "__deleted_" in (target.username or ""):
+            raise HTTPException(status_code=404, detail="Сотрудник не найден / Xodim topilmadi")
+        if target.id == current_user.id or target.role == UserRole.OWNER:
+            raise HTTPException(status_code=400, detail="Нельзя удалить аккаунт владельца / Do'kon egasi akkauntini o'chirib bo'lmaydi")
+
+        deleted_name = target.full_name
+        has_history = any([
+            session.exec(select(Sale.id).where(Sale.cashier_id == target.id)).first() is not None,
+            session.exec(select(CashShift.id).where(CashShift.user_id == target.id)).first() is not None,
+            session.exec(select(CashShiftAction.id).where(CashShiftAction.user_id == target.id)).first() is not None,
+            session.exec(select(SaleRefund.id).where(SaleRefund.processed_by_user_id == target.id)).first() is not None,
+            session.exec(select(DebtTransaction.id).where(DebtTransaction.created_by_user_id == target.id)).first() is not None,
+            session.exec(select(Expense.id).where(Expense.created_by_user_id == target.id)).first() is not None,
+            session.exec(select(StockMovement.id).where(StockMovement.created_by_user_id == target.id)).first() is not None,
+            session.exec(select(InventoryAct.id).where(InventoryAct.created_by_user_id == target.id)).first() is not None,
+        ])
+
+        if has_history:
+            close_active_work_sessions(session, target.id)
+            target.is_active = False
+            target.username = f"{target.username[:40]}__deleted_{target.id}"
+            session.add(target)
+            session.commit()
+            return {
+                "ok": True,
+                "mode": "archived",
+                "message": f"Аккаунт {deleted_name} удалён из доступа (чеки в отчётах сохранены)",
+            }
+
+        session.exec(sa_delete(StaffWorkSession).where(StaffWorkSession.user_id == target.id))
+        session.delete(target)
+        session.commit()
+        return {
+            "ok": True,
+            "mode": "deleted",
+            "message": f"Аккаунт {deleted_name} полностью удалён",
+        }
 
 
 @router.post("/family/batch-upsert", response_model=dict)

@@ -1094,11 +1094,11 @@ function SettingsModal({
             {user?.role === 'owner' && (
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
                 <div>
-                  <div className="font-bold text-slate-800 dark:text-slate-200">👨‍👩‍👧‍👦 {lang === "uz" ? "Oila va kassirlar (4 raqamli PIN)" : "Семья и кассиры (ПИН 4 цифры)"}</div>
-                  <div className="text-[11px] text-slate-400">{lang === "uz" ? "Nasim, Akram, Umida, Madina, Eldor" : "Насим, Акрам, Умида, Мадина, Элдор"}</div>
+                  <div className="font-bold text-slate-800 dark:text-slate-200">👥 {lang === "uz" ? "Kassirlar va akkauntlar boshqaruvi" : "Управление аккаунтами и ПИН-кодами"}</div>
+                  <div className="text-[11px] text-slate-400">{lang === "uz" ? "Kassir qo'shish, o'chirish va PIN-kodni almashtirish" : "Добавить/удалить кассира, сменить 4-значный ПИН"}</div>
                 </div>
                 <button type="button" onClick={() => { onClose(); if (onOpenFamilyModal) onOpenFamilyModal(); }} className="px-3 py-1.5 atelier-btn-primary rounded-xl font-bold shrink-0">
-                  {lang === "uz" ? "Sozlash" : "Настроить"}
+                  {lang === "uz" ? "Boshqarish" : "Управлять"}
                 </button>
               </div>
             )}
@@ -3056,7 +3056,7 @@ function CashierSwitchModal({ token, currentUserId, isOwner, onOpenFamilyModal, 
               onClick={onOpenFamilyModal}
               className="px-3 py-1.5 rounded-xl atelier-btn-primary text-[11px] font-bold"
             >
-              {isUz ? 'Oila / PIN sozlash' : 'Настроить семью'}
+              {isUz ? 'Akkauntlar / PIN' : 'Управление аккаунтами'}
             </button>
           )}
         </div>
@@ -3065,9 +3065,25 @@ function CashierSwitchModal({ token, currentUserId, isOwner, onOpenFamilyModal, 
   );
 }
 
-// ------------------- FAMILY & PIN MANAGEMENT MODAL (OWNER ONLY) -------------------
+// ------------------- OWNER ACCOUNT & PIN MANAGEMENT MODAL -------------------
+function toSuggestedLogin(nameStr) {
+  const cyr = {
+    а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'yo',ж:'j',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',
+    н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'x',ц:'s',ч:'ch',ш:'sh',щ:'sh',ъ:'',ы:'i',
+    ь:'',э:'e',ю:'yu',я:'ya',ў:'o',қ:'q',ғ:'g',ҳ:'h'
+  };
+  return String(nameStr || '')
+    .toLowerCase()
+    .split('')
+    .map((ch) => (cyr[ch] !== undefined ? cyr[ch] : ch))
+    .join('')
+    .replace(/[^a-z0-9_.-]/g, '')
+    .slice(0, 24);
+}
+
 function FamilyManagementModal({ token, currentUser, lang, notify, onAuthUpdated, onClose }) {
   const isUz = lang === 'uz';
+  const [modalTab, setModalTab] = useState('accounts'); // 'accounts' | 'family'
   const [family, setFamily] = useState([]);
   const [loading, setLoading] = useState(true);
   const [savingBatch, setSavingBatch] = useState(false);
@@ -3076,7 +3092,7 @@ function FamilyManagementModal({ token, currentUser, lang, notify, onAuthUpdated
   );
   const [pinEdits, setPinEdits] = useState({});
   const [nameEdits, setNameEdits] = useState({});
-  const [newCashier, setNewCashier] = useState({ username: '', full_name: '', pin: '' });
+  const [newCashier, setNewCashier] = useState({ username: '', full_name: '', pin: '', loginTouched: false });
 
   const loadFamily = async () => {
     setLoading(true);
@@ -3084,7 +3100,7 @@ function FamilyManagementModal({ token, currentUser, lang, notify, onAuthUpdated
       const res = await fetch(`${API_BASE}/auth/family`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (!res.ok) throw new Error('Error loading family');
+      if (!res.ok) throw new Error('Error loading accounts');
       const list = safeArray(await res.json());
       setFamily(list);
       setRosterRows((prev) =>
@@ -3186,7 +3202,34 @@ function FamilyManagementModal({ token, currentUser, lang, notify, onAuthUpdated
       const d = await res.json();
       if (!res.ok) throw new Error(d.detail || 'Xatolik');
       setPinEdits((p) => ({ ...p, [u.id]: '' }));
-      notify(isUz ? `${d.full_name} saqlandi` : `${d.full_name} обновлён`);
+      if (d.access_token && onAuthUpdated) {
+        onAuthUpdated(d.access_token, {
+          id: d.id,
+          username: d.username,
+          full_name: d.full_name,
+          role: d.role
+        });
+      }
+      notify(isUz ? `${d.full_name} yangilandi` : `${d.full_name} сохранён${newPinVal ? ' (ПИН обновлён)' : ''}`);
+      loadFamily();
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const deleteMember = async (u) => {
+    const msg = isUz
+      ? `Rostdan ham "${u.full_name}" (@${u.username}) kassirini o'chirmoqchimisiz?`
+      : `Удалить кассира "${u.full_name}" (@${u.username})? Он больше не сможет входить в кассу.`;
+    if (!window.confirm(msg)) return;
+    try {
+      const res = await fetch(`${API_BASE}/auth/users/${u.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Xatolik');
+      notify(d.message || (isUz ? "Kassir o'chirildi" : "Кассир удалён"));
       loadFamily();
     } catch (err) {
       notify(err.message, 'error');
@@ -3195,6 +3238,10 @@ function FamilyManagementModal({ token, currentUser, lang, notify, onAuthUpdated
 
   const createExtraCashier = async (e) => {
     e.preventDefault();
+    if (!newCashier.username.trim() || newCashier.username.trim().length < 2) {
+      notify(isUz ? 'Login kamida 2 belgidan iborat bo‘lsin' : 'Логин должен быть не короче 2 латинских символов', 'error');
+      return;
+    }
     if (!/^\d{4}$/.test(newCashier.pin)) {
       notify(isUz ? '4 raqamli PIN kiriting' : 'Введите 4 цифры ПИНа', 'error');
       return;
@@ -3211,8 +3258,8 @@ function FamilyManagementModal({ token, currentUser, lang, notify, onAuthUpdated
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.detail || 'Xatolik');
-      setNewCashier({ username: '', full_name: '', pin: '' });
-      notify(isUz ? `Qo‘shildi: ${d.full_name}` : `Добавлен: ${d.full_name}`);
+      setNewCashier({ username: '', full_name: '', pin: '', loginTouched: false });
+      notify(isUz ? `Kassir qo‘shildi: ${d.full_name}` : `Кассир добавлен: ${d.full_name}`);
       loadFamily();
     } catch (err) {
       notify(err.message, 'error');
@@ -3225,10 +3272,10 @@ function FamilyManagementModal({ token, currentUser, lang, notify, onAuthUpdated
         <div className="flex items-center justify-between pb-3 border-b atelier-border mb-3 shrink-0">
           <div>
             <h3 className="font-bold text-base">
-              👨‍👩‍👧‍👦 {isUz ? 'Oila akkauntlari va 4 raqamli PIN' : 'Аккаунты семьи и 4-значные ПИНы'}
+              🔑 {isUz ? 'Akkauntlar va PIN-kodlar boshqaruvi' : 'Управление аккаунтами и паролями (ПИН)'}
             </h3>
             <p className="text-[11px] atelier-text-muted">
-              {isUz ? 'Nasim, Akram, Umida, Madina, Eldor uchun 4 raqamli PIN belgilang' : 'Насим (владелец), Акрам, Умида, Мадина, Элдор — пароли из 4 цифр'}
+              {isUz ? "Kassir qo'shing, o'chiring yoki istalgan akkaunt PINini almashtiring" : 'Добавляйте и удаляйте кассиров, меняйте 4-значный ПИН любого аккаунта'}
             </p>
           </div>
           <button type="button" onClick={onClose} className="w-8 h-8 rounded-full atelier-btn-soft flex items-center justify-center">
@@ -3236,149 +3283,213 @@ function FamilyManagementModal({ token, currentUser, lang, notify, onAuthUpdated
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1 text-xs">
-          {/* Quick 5-member Family Batch Setup */}
-          <form onSubmit={saveFamilyBatch} className="atelier-card rounded-2xl p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="font-bold">{isUz ? '⚡ Tezkor oila sozlash' : '⚡ Быстрая настройка семьи'}</div>
-              <span className="text-[10px] atelier-text-muted">
-                {isUz ? "Bo'sh qoldirsangiz eski PIN saqlanadi" : 'Оставьте ПИН пустым, чтобы не менять'}
-              </span>
-            </div>
-            <div className="space-y-1.5">
-              {rosterRows.map((row, idx) => (
-                <div key={row.key} className="p-2.5 rounded-2xl atelier-subtle space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold">{row.role === 'owner' ? '👑 ' : '👤 '}{isUz ? row.labelUz : row.labelRu}</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full atelier-card font-semibold">
-                      {row.exists ? (isUz ? '✅ Mavjud' : '✅ Создан') : (isUz ? '➕ Yangi' : '➕ Новый')}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-12 gap-1.5">
-                    <input
-                      type="text"
-                      value={row.fullName}
-                      onChange={(e) => setRosterRows((prev) => prev.map((it, i) => i === idx ? { ...it, fullName: e.target.value } : it))}
-                      placeholder={isUz ? 'Ism' : 'Имя'}
-                      className="col-span-5 atelier-input rounded-xl px-2.5 py-1.5 text-xs font-medium"
-                      required
-                    />
-                    <input
-                      type="text"
-                      value={row.username}
-                      onChange={(e) => setRosterRows((prev) => prev.map((it, i) => i === idx ? { ...it, username: e.target.value.replace(/[^a-zA-Z0-9_.-]/g, '') } : it))}
-                      placeholder="login"
-                      disabled={row.exists && row.role !== 'owner'}
-                      className="col-span-3 atelier-input rounded-xl px-2 py-1.5 text-xs font-mono disabled:opacity-60"
-                      required
-                    />
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={row.pin}
-                      onChange={(e) => {
-                        const val = sanitizePin(e.target.value);
-                        setRosterRows((prev) => prev.map((it, i) => i === idx ? { ...it, pin: val } : it));
-                      }}
-                      placeholder={row.exists ? (isUz ? 'Yangi PIN' : 'Новый ПИН') : (isUz ? '4 raqam' : '4 цифры')}
-                      className="col-span-4 atelier-input rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-center tracking-widest"
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-            <button type="submit" disabled={savingBatch} className="w-full py-2.5 rounded-2xl atelier-btn-cta font-bold">
-              {savingBatch ? '...' : (isUz ? 'Oila akkauntlari va PINlarni saqlash' : 'Сохранить семью и ПИН-коды')}
-            </button>
-          </form>
+        <div className="flex gap-1.5 mb-3 shrink-0 atelier-subtle p-1 rounded-2xl">
+          <button
+            type="button"
+            onClick={() => setModalTab('accounts')}
+            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold transition ${modalTab === 'accounts' ? 'atelier-pill-active shadow-sm' : 'atelier-text-muted'}`}
+          >
+            👥 {isUz ? `Akkauntlar (${family.length})` : `Все аккаунты (${family.length})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalTab('family')}
+            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold transition ${modalTab === 'family' ? 'atelier-pill-active shadow-sm' : 'atelier-text-muted'}`}
+          >
+            👨‍👩‍👧‍👦 {isUz ? 'Oila shabloni (5 kishi)' : 'Шаблон семьи (5 чел.)'}
+          </button>
+        </div>
 
-          {/* Existing Users Quick Edit */}
-          <div className="atelier-card rounded-2xl p-3.5 space-y-2">
-            <div className="font-bold">{isUz ? '👥 Tizimdagi barcha akkauntlar' : '👥 Все сотрудники'}</div>
-            {loading ? (
-              <div className="py-4 text-center atelier-text-muted">...</div>
-            ) : (
-              <div className="space-y-1.5">
-                {safeArray(family).map((u) => (
-                  <div key={u.id} className="p-2.5 rounded-2xl atelier-subtle flex flex-col sm:flex-row sm:items-center gap-2">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className={`w-2 h-2 rounded-full ${u.is_online_now ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400/50'}`} />
-                        <span className="font-bold truncate">{u.full_name}</span>
-                        <span className="text-[10px] font-mono atelier-text-muted">@{u.username}</span>
-                        {u.role === 'owner' && <span className="text-[10px] px-1.5 py-0.5 rounded-full atelier-pill-active">Owner</span>}
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1 text-xs">
+          {modalTab === 'accounts' && (
+            <>
+              {/* Add New Cashier Right at Top */}
+              <form onSubmit={createExtraCashier} className="atelier-card rounded-2xl p-3.5 space-y-2">
+                <div className="font-bold flex items-center justify-between">
+                  <span>➕ {isUz ? 'Yangi kassir qo‘shish' : 'Добавить нового кассира'}</span>
+                  <span className="text-[10px] atelier-text-muted">{isUz ? '4 raqamli PIN' : 'ПИН: 4 цифры'}</span>
+                </div>
+                <div className="grid grid-cols-12 gap-1.5">
+                  <input
+                    type="text"
+                    placeholder={isUz ? 'Ism (masalan: Aziz) *' : 'Имя (напр: Азиз) *'}
+                    value={newCashier.full_name}
+                    onChange={(e) => {
+                      const fname = e.target.value;
+                      setNewCashier((p) => ({
+                        ...p,
+                        full_name: fname,
+                        username: p.loginTouched ? p.username : toSuggestedLogin(fname)
+                      }));
+                    }}
+                    className="col-span-5 atelier-input rounded-xl px-2.5 py-2 text-xs font-medium"
+                    required
+                  />
+                  <input
+                    type="text"
+                    placeholder="login *"
+                    value={newCashier.username}
+                    onChange={(e) => setNewCashier((p) => ({
+                      ...p,
+                      loginTouched: true,
+                      username: e.target.value.replace(/[^a-zA-Z0-9_.-]/g, '')
+                    }))}
+                    className="col-span-4 atelier-input rounded-xl px-2.5 py-2 text-xs font-mono"
+                    required
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    pattern="\d{4}"
+                    placeholder="PIN *"
+                    value={newCashier.pin}
+                    onChange={(e) => setNewCashier((p) => ({ ...p, pin: sanitizePin(e.target.value) }))}
+                    className="col-span-3 atelier-input rounded-xl px-2 py-2 text-xs font-mono font-bold text-center tracking-widest"
+                    required
+                  />
+                </div>
+                <button type="submit" className="w-full py-2.5 rounded-xl atelier-btn-cta font-bold">
+                  {isUz ? "+ Kassirni qo'shish" : '+ Добавить кассира'}
+                </button>
+              </form>
+
+              {/* All Accounts: Edit Name, Change PIN, Disable/Enable, Delete */}
+              <div className="atelier-card rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold">{isUz ? '📋 Mavjud akkauntlar' : '📋 Аккаунты магазина'}</span>
+                  <span className="text-[10px] atelier-text-muted">{isUz ? 'Ism va yangi 4 raqamli PIN' : 'Имя, новый ПИН или удаление'}</span>
+                </div>
+                {loading ? (
+                  <div className="py-4 text-center atelier-text-muted">...</div>
+                ) : (
+                  <div className="space-y-2">
+                    {safeArray(family).map((u) => (
+                      <div key={u.id} className="p-2.5 rounded-2xl atelier-subtle space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${u.is_online_now ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400/50'}`} />
+                            <span className="text-sm shrink-0">{u.role === 'owner' ? '👑' : '👤'}</span>
+                            <span className="font-bold truncate">{u.full_name}</span>
+                            <span className="text-[10px] font-mono atelier-text-muted shrink-0">@{u.username}</span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {u.role === 'owner' ? (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full atelier-pill-active font-bold">
+                                {isUz ? 'Egasi' : 'Владелец'}
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => updateSingleMember(u, !u.is_active)}
+                                  className={`px-2 py-1 rounded-xl text-[10px] font-bold ${u.is_active ? 'atelier-btn-soft' : 'bg-amber-500/20 text-amber-400'}`}
+                                  title={isUz ? 'Kirishni vaqtincha yopish / ochish' : 'Временно отключить / включить'}
+                                >
+                                  {u.is_active ? (isUz ? 'Faol' : 'Активен') : (isUz ? 'Nofaol' : 'Отключён')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteMember(u)}
+                                  className="px-2 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-rose-400 font-bold flex items-center gap-1"
+                                  title={isUz ? "Kassirni o'chirish" : "Удалить кассира"}
+                                >
+                                  <Icon name="trash" size={13} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={nameEdits[u.id] ?? u.full_name}
+                            onChange={(e) => setNameEdits((p) => ({ ...p, [u.id]: e.target.value }))}
+                            placeholder={isUz ? 'Ism' : 'Имя'}
+                            className="min-w-0 flex-1 atelier-input rounded-xl px-2.5 py-1.5 text-xs font-medium"
+                          />
+                          <input
+                            type="password"
+                            inputMode="numeric"
+                            maxLength={4}
+                            value={pinEdits[u.id] || ''}
+                            onChange={(e) => setPinEdits((p) => ({ ...p, [u.id]: sanitizePin(e.target.value) }))}
+                            placeholder={isUz ? 'Yangi PIN' : 'Новый ПИН'}
+                            className="w-24 atelier-input rounded-xl px-2 py-1.5 text-xs font-mono font-bold text-center tracking-widest"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateSingleMember(u)}
+                            className="px-3 py-1.5 rounded-xl atelier-btn-primary font-bold shrink-0"
+                          >
+                            {isUz ? 'Saqlash' : 'Сохранить'}
+                          </button>
+                        </div>
                       </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {modalTab === 'family' && (
+            <form onSubmit={saveFamilyBatch} className="atelier-card rounded-2xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold">{isUz ? '⚡ Tezkor oila sozlash' : '⚡ Быстрая настройка семьи'}</div>
+                <span className="text-[10px] atelier-text-muted">
+                  {isUz ? "Bo'sh qoldirsangiz eski PIN saqlanadi" : 'Оставьте ПИН пустым, чтобы не менять'}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {rosterRows.map((row, idx) => (
+                  <div key={row.key} className="p-2.5 rounded-2xl atelier-subtle space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold">{row.role === 'owner' ? '👑 ' : '👤 '}{isUz ? row.labelUz : row.labelRu}</span>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full atelier-card font-semibold">
+                        {row.exists ? (isUz ? '✅ Mavjud' : '✅ Создан') : (isUz ? '➕ Yangi' : '➕ Новый')}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="grid grid-cols-12 gap-1.5">
+                      <input
+                        type="text"
+                        value={row.fullName}
+                        onChange={(e) => setRosterRows((prev) => prev.map((it, i) => i === idx ? { ...it, fullName: e.target.value } : it))}
+                        placeholder={isUz ? 'Ism' : 'Имя'}
+                        className="col-span-5 atelier-input rounded-xl px-2.5 py-1.5 text-xs font-medium"
+                        required
+                      />
+                      <input
+                        type="text"
+                        value={row.username}
+                        onChange={(e) => setRosterRows((prev) => prev.map((it, i) => i === idx ? { ...it, username: e.target.value.replace(/[^a-zA-Z0-9_.-]/g, '') } : it))}
+                        placeholder="login"
+                        disabled={row.exists && row.role !== 'owner'}
+                        className="col-span-3 atelier-input rounded-xl px-2 py-1.5 text-xs font-mono disabled:opacity-60"
+                        required
+                      />
                       <input
                         type="password"
                         inputMode="numeric"
                         maxLength={4}
-                        value={pinEdits[u.id] || ''}
-                        onChange={(e) => setPinEdits((p) => ({ ...p, [u.id]: sanitizePin(e.target.value) }))}
-                        placeholder="PIN 4"
-                        className="w-20 atelier-input rounded-xl px-2 py-1.5 text-xs font-mono text-center"
+                        value={row.pin}
+                        onChange={(e) => {
+                          const val = sanitizePin(e.target.value);
+                          setRosterRows((prev) => prev.map((it, i) => i === idx ? { ...it, pin: val } : it));
+                        }}
+                        placeholder={row.exists ? (isUz ? 'Yangi PIN' : 'Новый ПИН') : (isUz ? '4 raqam' : '4 цифры')}
+                        className="col-span-4 atelier-input rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-center tracking-widest"
                       />
-                      <button
-                        type="button"
-                        onClick={() => updateSingleMember(u)}
-                        className="px-2.5 py-1.5 rounded-xl atelier-btn-primary font-bold"
-                      >
-                        {isUz ? 'Saqlash' : 'ПИН'}
-                      </button>
-                      {u.role !== 'owner' && (
-                        <button
-                          type="button"
-                          onClick={() => updateSingleMember(u, !u.is_active)}
-                          className={`px-2.5 py-1.5 rounded-xl font-bold ${u.is_active ? 'atelier-btn-soft' : 'bg-rose-500/20 text-rose-400'}`}
-                        >
-                          {u.is_active ? (isUz ? 'Faol' : 'Актив') : (isUz ? "O'chiq" : 'Откл')}
-                        </button>
-                      )}
                     </div>
                   </div>
                 ))}
               </div>
-            )}
-          </div>
-
-          {/* Add Extra Cashier */}
-          <form onSubmit={createExtraCashier} className="atelier-card rounded-2xl p-3.5 space-y-2">
-            <div className="font-bold">{isUz ? '+ Boshqa kassir qo‘shish' : '+ Добавить ещё сотрудника'}</div>
-            <div className="grid grid-cols-12 gap-1.5">
-              <input
-                type="text"
-                placeholder={isUz ? 'Ism *' : 'Имя *'}
-                value={newCashier.full_name}
-                onChange={(e) => setNewCashier((p) => ({ ...p, full_name: e.target.value }))}
-                className="col-span-5 atelier-input rounded-xl px-2.5 py-1.5 text-xs"
-                required
-              />
-              <input
-                type="text"
-                placeholder="login *"
-                value={newCashier.username}
-                onChange={(e) => setNewCashier((p) => ({ ...p, username: e.target.value.replace(/[^a-zA-Z0-9_.-]/g, '') }))}
-                className="col-span-4 atelier-input rounded-xl px-2.5 py-1.5 text-xs font-mono"
-                required
-              />
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                pattern="\d{4}"
-                placeholder="PIN *"
-                value={newCashier.pin}
-                onChange={(e) => setNewCashier((p) => ({ ...p, pin: sanitizePin(e.target.value) }))}
-                className="col-span-3 atelier-input rounded-xl px-2 py-1.5 text-xs font-mono text-center"
-                required
-              />
-            </div>
-            <button type="submit" className="w-full py-2 rounded-xl atelier-btn-soft font-bold">
-              {isUz ? "+ Qo'shish" : '+ Добавить кассира'}
-            </button>
-          </form>
+              <button type="submit" disabled={savingBatch} className="w-full py-2.5 rounded-2xl atelier-btn-cta font-bold">
+                {savingBatch ? '...' : (isUz ? 'Oila akkauntlari va PINlarni saqlash' : 'Сохранить семью и ПИН-коды')}
+              </button>
+            </form>
+          )}
         </div>
 
         <div className="pt-3 mt-2 border-t atelier-border flex justify-end shrink-0">

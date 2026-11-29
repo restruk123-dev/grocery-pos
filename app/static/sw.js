@@ -1,13 +1,13 @@
-const CACHE_NAME = 'grocery-pos-v16';
+const CACHE_NAME = 'grocery-pos-v17';
 const ASSETS_TO_CACHE = [
   '/',
   '/manifest.json',
-  '/static/app.css?v=16',
+  '/static/app.css?v=17',
   '/static/vendor/react.production.min.js',
   '/static/vendor/react-dom.production.min.js',
   '/static/vendor/html5-qrcode.min.js',
   '/static/vendor/tesseract.min.js',
-  '/static/app.js?v=16'
+  '/static/app.js?v=17'
 ];
 
 self.addEventListener('install', (event) => {

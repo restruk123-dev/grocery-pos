@@ -1049,7 +1049,7 @@ def test_full_e2e_store_workflow_0_to_100(session):
     assert client.get("/health").status_code == 200
     html_res = client.get("/")
     assert html_res.status_code == 200
-    assert "app.css?v=16" in html_res.text and "app.js?v=16" in html_res.text
+    assert "app.css?v=17" in html_res.text and "app.js?v=17" in html_res.text
 
     # 2. Multi-store & Tax Profile setup
     st_res = client.post("/api/v1/pos/stores", json={"name": "Markaziy Savdo", "store_type": "grocery"}, headers=headers)
@@ -1525,6 +1525,81 @@ def test_expanded_bilingual_categories_and_quick_stock_intake(session):
 
     dec_bad = client.post(f"/api/v1/products/{prod.id}/quick-stock", json={"delta": -99999}, headers=h)
     assert dec_bad.status_code == 400
+
+
+def test_owner_full_account_management_add_edit_pin_and_delete(session):
+    owner_tok = client.post("/api/v1/auth/token", json={"username": "owner", "password": "owner123"}).json()["access_token"]
+    h = {"Authorization": f"Bearer {owner_tok}"}
+
+    # 1. Owner adds a new cashier with 4-digit PIN
+    c1 = client.post(
+        "/api/v1/auth/cashiers",
+        json={"username": "dilshod", "full_name": "Dilshod", "password": "2468"},
+        headers=h,
+    )
+    assert c1.status_code == 201
+    c1_id = c1.json()["id"]
+
+    # Cashier role cannot list /family, edit, or delete users
+    dil_tok = client.post("/api/v1/auth/token", json={"username": "dilshod", "password": "2468"}).json()["access_token"]
+    dil_h = {"Authorization": f"Bearer {dil_tok}"}
+    assert client.get("/api/v1/auth/family", headers=dil_h).status_code == 403
+    assert client.put(f"/api/v1/auth/users/{c1_id}", json={"new_pin": "1111"}, headers=dil_h).status_code == 403
+    assert client.delete(f"/api/v1/auth/users/{c1_id}", headers=dil_h).status_code == 403
+
+    # 2. Owner changes Dilshod's PIN and name
+    upd = client.put(
+        f"/api/v1/auth/users/{c1_id}",
+        json={"full_name": "Dilshod K.", "new_pin": "8642"},
+        headers=h,
+    )
+    assert upd.status_code == 200
+    assert upd.json()["full_name"] == "Dilshod K."
+    assert client.post("/api/v1/auth/token", json={"username": "dilshod", "password": "2468"}).status_code == 401
+    assert client.post("/api/v1/auth/token", json={"username": "dilshod", "password": "8642"}).status_code == 200
+
+    # 3. Owner deletes unused cashier (hard delete)
+    del1 = client.delete(f"/api/v1/auth/users/{c1_id}", headers=h)
+    assert del1.status_code == 200
+    assert del1.json()["mode"] == "deleted"
+    assert client.post("/api/v1/auth/token", json={"username": "dilshod", "password": "8642"}).status_code == 401
+    assert not any(u["id"] == c1_id for u in client.get("/api/v1/auth/family", headers=h).json())
+
+    # 4. Cashier with sales history is safely archived on delete, preserving sales in staff report
+    c2 = client.post(
+        "/api/v1/auth/cashiers",
+        json={"username": "sarvar", "full_name": "Sarvar", "password": "1357"},
+        headers=h,
+    )
+    assert c2.status_code == 201
+    c2_id = c2.json()["id"]
+    sar_tok = client.post("/api/v1/auth/token", json={"username": "sarvar", "password": "1357"}).json()["access_token"]
+    prod = session.exec(select(Product).where(Product.barcode == "4780009999999")).first()
+    chk = client.post(
+        "/api/v1/pos/checkout",
+        json={"items": [{"product_id": prod.id, "quantity": 1}], "payment_method": "CASH", "cash_received": 4000.0},
+        headers={"Authorization": f"Bearer {sar_tok}"},
+    )
+    assert chk.status_code == 200
+
+    del2 = client.delete(f"/api/v1/auth/users/{c2_id}", headers=h)
+    assert del2.status_code == 200
+    assert del2.json()["mode"] == "archived"
+    assert client.post("/api/v1/auth/token", json={"username": "sarvar", "password": "1357"}).status_code == 401
+    assert not any(u["id"] == c2_id for u in client.get("/api/v1/auth/family", headers=h).json())
+
+    # Username 'sarvar' can now be recreated cleanly without conflict
+    c2_re = client.post(
+        "/api/v1/auth/cashiers",
+        json={"username": "sarvar", "full_name": "Sarvar New", "password": "9753"},
+        headers=h,
+    )
+    assert c2_re.status_code == 201
+
+    # Owner cannot delete themselves
+    me_id = client.get("/api/v1/auth/me", headers=h).json()["id"]
+    assert client.delete(f"/api/v1/auth/users/{me_id}", headers=h).status_code == 400
+
 
 
 
